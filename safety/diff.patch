@@ -1,0 +1,1635 @@
+diff -ruN -x build baseline-fw/CMakeLists.txt fw/CMakeLists.txt
+--- baseline-fw/CMakeLists.txt	2026-11-26 09:10:27.000000000 +0700
++++ fw/CMakeLists.txt	2026-11-27 01:08:06.000000000 +0700
+@@ -59,16 +59,20 @@
+ arm_add_test(test_arm_safety tests/test_arm_safety.c
+     power_on_idle arm_gating homing_to_run estop_any_state joint_limit_fault
+     velocity_fault tracking_saturation_nonfinite host_loss_brake
+-    host_loss_during_homing stop_cmd fault_latch_reset disarm_needs_rest)
++    host_loss_during_homing stop_cmd fault_latch_reset disarm_needs_rest
++    brake_release_sequencing safe_stop_sequence no_brake_holds estop_cuts_and_brakes
++    cut_classes stop_timeout partial_brakes_hold)
+ arm_add_test(test_arm_traj tests/test_arm_traj.c
+-    quintic_endpoints min_duration_caps queue_continuity queue_full brake_profile)
++    quintic_endpoints min_duration_caps queue_continuity queue_full brake_profile
++    brake_from_measured)
+ arm_add_test(test_arm_ctrl tests/test_arm_ctrl.c
+     dyn_vs_mujoco mass_matrix_spd fk_known pd_at_ref_is_gravity ct_matches_inverse
+     clamp_nonfinite closed_loop_tracking)
+ arm_add_test(test_arm_proto tests/test_arm_proto.c
+     arm_ack_status move_rejected_before_homing home_then_moves joint_limit_nack
+     move_pose_check queue_full_nack crc_error_ignored host_loss_via_app
+-    estop_same_tick payload_and_mode can_tunnel damiao_torque_frames)
++    estop_same_tick payload_and_mode can_tunnel damiao_torque_frames
++    fault_stop_via_app estop_brake_same_tick status_len_a5b)
+ 
+ # ------------------------------------------------------ STM32H723 cross build
+ find_program(ARM_NONE_EABI_GCC arm-none-eabi-gcc)
+diff -ruN -x build baseline-fw/firmware/arm_app.c fw/firmware/arm_app.c
+--- baseline-fw/firmware/arm_app.c	2026-11-26 09:05:30.000000000 +0700
++++ fw/firmware/arm_app.c	2026-11-27 01:03:28.000000000 +0700
+@@ -65,9 +65,15 @@
+     if (app->safety.braking != 0u) { f = (uint8_t)(f | ARM_STATUS_FLAG_BRAKING); }
+     if (app->safety.host_lost != 0u) { f = (uint8_t)(f | ARM_STATUS_FLAG_HOST_LOST); }
+     if (app->safety.state == ARM_ST_ARMED || app->safety.state == ARM_ST_HOMING ||
+-        app->safety.state == ARM_ST_RUN) {
++        app->safety.state == ARM_ST_RUN ||
++        (app->safety.state == ARM_ST_FAULT &&
++         (app->safety.phase == (uint8_t)ARM_FPH_STOP ||
++          app->safety.phase == (uint8_t)ARM_FPH_HOLD ||
++          app->safety.phase == (uint8_t)ARM_FPH_POWERDOWN))) {
+         f = (uint8_t)(f | ARM_STATUS_FLAG_TORQUE_EN);
+     }
++    m.fault_phase = app->safety.phase;
++    m.brake_release = app->last_brake_release;
+     if (app->last_sensors.estop_open != 0u) { f = (uint8_t)(f | ARM_STATUS_FLAG_ESTOP); }
+     if (app->mode == ARM_CTRL_COMPUTED_TORQUE) { f = (uint8_t)(f | ARM_STATUS_FLAG_CT_MODE); }
+     if (arm_traj_idle(&app->traj) != 0u) { f = (uint8_t)(f | ARM_STATUS_FLAG_TRAJ_IDLE); }
+@@ -122,6 +128,39 @@
+     return ARM_ACK_OK;
+ }
+ 
++/* Fault HOLD with brakes: move the unbraked wrist to its gravity-neutral angle
++ * (gripper hanging, absolute pitch q1+q2+q3 = -pi/2), clamped to the soft
++ * limits, slowly (homing_fraction), so that removing torque later does not let
++ * it swing. Shoulder/elbow/yaw keep the stopped pose. */
++static void park_wrist(ArmApp *app)
++{
++    float hold[ARM_NJ];
++    memcpy(hold, app->traj.ref.q, sizeof(hold));
++    arm_traj_reset(&app->traj, hold);
++    float target[ARM_NJ];
++    memcpy(target, hold, sizeof(target));
++    const float pi = 3.14159265f;
++    float w = -0.5f * pi - hold[1] - hold[2];
++    while (w > pi) {
++        w -= 2.0f * pi;
++    }
++    while (w < -pi) {
++        w += 2.0f * pi;
++    }
++    if (w < app->cfg.pos_min[3]) {
++        w = app->cfg.pos_min[3];
++    } else if (w > app->cfg.pos_max[3]) {
++        w = app->cfg.pos_max[3];
++    }
++    target[3] = w;
++    if (!(fabsf(target[3] - hold[3]) > 1.0e-3f)) {
++        return;
++    }
++    const float T = arm_traj_min_duration(hold, target, app->cfg.vel_max, app->cfg.acc_max,
++                                          app->cfg.homing_fraction, app->cfg.min_segment_s);
++    (void)arm_traj_push(&app->traj, target, T);
++}
++
+ static void handle_frame(ArmApp *app, const UsbLinkHeader *hdr, const uint8_t *p)
+ {
+     app->frames_ok += 1u;
+@@ -209,6 +248,8 @@
+     case ARM_MSG_CMD_PAYLOAD:
+         if (len != 4u) {
+             code = ARM_ACK_BAD_LEN;
++        } else if (app->safety.state == ARM_ST_FAULT) {
++            code = ARM_ACK_BAD_STATE;
+         } else {
+             const float kg = arm_get_f32(p);
+             if (!isfinite(kg) || kg < 0.0f || kg > app->cfg.payload_max_kg) {
+@@ -321,6 +362,7 @@
+     in.req_home = app->req_home;
+     in.req_stop = app->req_stop;
+     in.req_reset = app->req_reset;
++    in.drive_fault = sens->drive_fault;
+     app->req_arm = 0u;
+     app->req_disarm = 0u;
+     app->req_home = 0u;
+@@ -331,9 +373,21 @@
+     arm_safety_step(&app->safety, &app->cfg, &in, &act);
+ 
+     const uint8_t q_ok = (uint8_t)(finite_vec(sens->q, ARM_NJ) & finite_vec(sens->qd, ARM_NJ));
+-    if ((act.capture_hold != 0u || app->safety.state == ARM_ST_FAULT) && q_ok != 0u) {
++    const uint8_t fault_unpowered =
++        (uint8_t)((app->safety.state == ARM_ST_FAULT &&
++                   (act.fault_phase == (uint8_t)ARM_FPH_OFF ||
++                    act.fault_phase == (uint8_t)ARM_FPH_BRAKED)) ? 1u : 0u);
++    if ((act.capture_hold != 0u || fault_unpowered != 0u) && q_ok != 0u) {
+         arm_traj_reset(&app->traj, sens->q);
+     }
++    if (act.start_fault_stop != 0u && q_ok != 0u) {
++        /* Controlled stop from the measured state: no jump back to a stale reference. */
++        arm_traj_brake_from(&app->traj, sens->q, sens->qd, app->cfg.vel_max, app->cfg.acc_max,
++                            app->cfg.brake_fraction);
++    }
++    if (act.start_park != 0u) {
++        park_wrist(app);
++    }
+     if (act.start_homing != 0u) {
+         float hold[ARM_NJ];
+         memcpy(hold, app->traj.ref.q, sizeof(hold));
+@@ -360,15 +414,24 @@
+             app->sat_ms = (co.saturated != 0u) ? (app->sat_ms + 1u) : 0u;
+         } else {
+             app->ctrl_nonfinite = 1u;
++            in.ctrl_nonfinite = 1u;
++            arm_safety_step(&app->safety, &app->cfg, &in, &act);
+         }
+     } else {
+         app->ctrl_nonfinite = 0u;
+         app->sat_ms = 0u;
+     }
+ 
+-    /* 4. Output guard (defence in depth: finite and within the clamp). */
++    /* 4. Power-down ramp, then output guard (defence in depth: finite, within the clamp). */
++    float scale = act.torque_scale;
++    if (!isfinite(scale) || scale < 0.0f) {
++        scale = 0.0f;
++    } else if (scale > 1.0f) {
++        scale = 1.0f;
++    }
+     for (uint32_t j = 0u; j < ARM_NJ; ++j) {
+         const float lim = app->cfg.tau_max[j];
++        tau[j] *= scale;
+         if (act.torque_enable == 0u || !isfinite(tau[j])) {
+             tau[j] = 0.0f;
+         } else if (tau[j] > lim) {
+@@ -381,6 +444,10 @@
+     out->torque_enable = act.torque_enable;
+     out->state = (uint8_t)app->safety.state;
+     out->reason = (uint8_t)app->safety.reason;
++    out->brake_release = (uint8_t)(act.brake_release & app->cfg.brake_mask);
++    out->fault_phase = act.fault_phase;
++    out->torque_scale = (act.torque_enable != 0u) ? scale : 0.0f;
++    app->last_brake_release = out->brake_release;
+     memcpy(app->last_tau, tau, sizeof(app->last_tau));
+     memcpy(app->last_q_ref, app->traj.ref.q, sizeof(app->last_q_ref));
+ 
+diff -ruN -x build baseline-fw/firmware/arm_app.h fw/firmware/arm_app.h
+--- baseline-fw/firmware/arm_app.h	2026-11-26 09:04:30.000000000 +0700
++++ fw/firmware/arm_app.h	2026-11-27 00:36:58.000000000 +0700
+@@ -1,5 +1,5 @@
+-/*
+- * ARM_A5 application: one 1 kHz tick = drain host bytes -> commands ->
++﻿/*
++ * ARM_A5/A5B application: one 1 kHz tick = drain host bytes -> commands ->
+  * safety FSM -> trajectory -> control -> torque + telemetry bytes.
+  * Identical code runs in the STM32H723 main loop and in the host FIL library.
+  */
+@@ -25,6 +25,7 @@
+     float   qd[ARM_NJ];
+     uint8_t meas_valid;
+     uint8_t estop_open;
++    uint8_t drive_fault;   /* 1 = any joint drive reports a warning/error state */
+ } ArmSensors;
+ 
+ typedef struct {
+@@ -32,6 +33,9 @@
+     uint8_t torque_enable;
+     uint8_t state;
+     uint8_t reason;
++    uint8_t brake_release; /* bit j = energise (release) holding brake j; 0 = engaged */
++    uint8_t fault_phase;   /* ArmFaultPhase */
++    float   torque_scale;  /* 0..1 power-down ramp factor already applied to tau */
+ } ArmOutputs;
+ 
+ typedef struct {
+@@ -68,6 +72,7 @@
+     ArmSensors      last_sensors;
+     float           last_tau[ARM_NJ];
+     float           last_q_ref[ARM_NJ];
++    uint8_t         last_brake_release;
+ } ArmApp;
+ 
+ void arm_app_init(ArmApp *app, const ArmConfig *cfg, ArmCtrlMode mode);
+diff -ruN -x build baseline-fw/firmware/arm_config.h fw/firmware/arm_config.h
+--- baseline-fw/firmware/arm_config.h	2026-11-26 09:01:26.000000000 +0700
++++ fw/firmware/arm_config.h	2026-11-27 01:03:27.000000000 +0700
+@@ -13,6 +13,7 @@
+ #define ARM_NJ 4u
+ #define ARM_DT_S 0.001f        /* 1 kHz control tick [ASSUMED, requested] */
+ #define ARM_DT_MS 1u
++#define ARM_LOAD_BRAKES 0x06u
+ 
+ typedef struct {
+     float    pos_min[ARM_NJ];   /* soft limits = model range shrunk by soft_margin */
+@@ -39,8 +40,27 @@
+     uint32_t host_timeout_ms;   /* 150 ms [FROM FILE] WBR safety_fsm host_timeout_ms */
+     uint32_t sat_fault_ms;      /* 100 ms continuous saturation -> FAULT [ASSUMED] */
+     uint32_t status_period_ms;  /* 10 ms status telemetry [ASSUMED] */
++    /* ---- ARM_A5B fault policy (see arm_safety.h) ---- */
++    uint8_t  fault_policy;          /* ArmFaultPolicy; default SAFE_STOP [ASSUMED] */
++    uint8_t  brake_mask;            /* bit j = spring-applied holding brake on joint j.
++                                       0 = none fitted (default [ASSUMED]: A5 hardware
++                                       has none); 0x06 = shoulder + elbow */
++    uint8_t  park_wrist;            /* 1 = before power-down, move an unbraked wrist to its
++                                       gravity-neutral (hanging) angle [ASSUMED] */
++    uint8_t  rsv_policy;
++    uint32_t fault_stop_timeout_ms; /* 500 ms controlled-stop limit [ASSUMED] */
++    uint32_t fault_hold_ms;         /* 300 ms minimum gravity hold [ASSUMED] */
++    uint32_t fault_hold_timeout_ms; /* 4000 ms hold limit before forced power-down [ASSUMED] */
++    uint32_t brake_engage_ms;       /* 50 ms torque kept after brake command [ASSUMED] */
++    uint32_t brake_release_ms;      /* 50 ms wait after release before motion [ASSUMED] */
++    uint32_t powerdown_ramp_ms;     /* 100 ms linear torque ramp to zero [ASSUMED] */
+ } ArmConfig;
+ 
++typedef enum {
++    ARM_FAULT_POLICY_SAFE_STOP = 0,  /* A5B: stop -> hold -> brake -> torque off */
++    ARM_FAULT_POLICY_TORQUE_OFF = 1  /* A5 legacy: every fault cuts torque at once */
++} ArmFaultPolicy;
++
+ /* Fill defaults from the generated model tables (arm_model_tables.h). */
+ void arm_config_default(ArmConfig *cfg);
+ 
+diff -ruN -x build baseline-fw/firmware/arm_dyn.c fw/firmware/arm_dyn.c
+--- baseline-fw/firmware/arm_dyn.c	2026-11-26 09:02:10.000000000 +0700
++++ fw/firmware/arm_dyn.c	2026-11-27 00:36:58.000000000 +0700
+@@ -41,6 +41,15 @@
+     cfg->host_timeout_ms = 150u;
+     cfg->sat_fault_ms = 100u;
+     cfg->status_period_ms = 10u;
++    cfg->fault_policy = (uint8_t)ARM_FAULT_POLICY_SAFE_STOP;
++    cfg->brake_mask = 0u;
++    cfg->park_wrist = 1u;
++    cfg->fault_stop_timeout_ms = 500u;
++    cfg->fault_hold_ms = 300u;
++    cfg->fault_hold_timeout_ms = 4000u;
++    cfg->brake_engage_ms = 50u;
++    cfg->brake_release_ms = 50u;
++    cfg->powerdown_ramp_ms = 100u;
+ }
+ 
+ void arm_dyn_init(ArmDynModel *m, float payload_kg, float mass_scale)
+diff -ruN -x build baseline-fw/firmware/arm_fil.c fw/firmware/arm_fil.c
+--- baseline-fw/firmware/arm_fil.c	2026-11-26 09:06:05.000000000 +0700
++++ fw/firmware/arm_fil.c	2026-11-27 01:03:28.000000000 +0700
+@@ -34,6 +34,7 @@
+     }
+     s.meas_valid = (uint8_t)(meas_valid != 0);
+     s.estop_open = (uint8_t)(estop_open != 0);
++    s.drive_fault = 0u;
+     ArmOutputs o;
+     arm_app_tick(&g_app, &s, &o);
+     for (uint32_t j = 0u; j < ARM_NJ; ++j) {
+@@ -42,6 +43,55 @@
+     return (int)o.state;
+ }
+ 
++/* A5B: init with a brake mask and fault policy (0 safe stop, 1 legacy torque-off). */
++int arm_fil_init2(int ctrl_mode, int brake_mask, int fault_policy)
++{
++    ArmConfig cfg;
++    arm_config_default(&cfg);
++    cfg.brake_mask = (uint8_t)(brake_mask & 0x0F);
++    cfg.fault_policy = (uint8_t)((fault_policy == 1) ? ARM_FAULT_POLICY_TORQUE_OFF
++                                                     : ARM_FAULT_POLICY_SAFE_STOP);
++    arm_app_init(&g_app, &cfg, (ctrl_mode == 1) ? ARM_CTRL_COMPUTED_TORQUE : ARM_CTRL_PD_GRAV);
++    return (int)sizeof(ArmApp);
++}
++
++/* A5B tick: adds the drive-fault input; out_io[0] = brake release mask,
++ * out_io[1] = fault phase. Returns the state. */
++int arm_fil_tick2(const double q[4], const double qd[4], int meas_valid, int estop_open,
++                  int drive_fault, double tau_out[4], int out_io[2])
++{
++    ArmSensors s;
++    for (uint32_t j = 0u; j < ARM_NJ; ++j) {
++        s.q[j] = (float)q[j];
++        s.qd[j] = (float)qd[j];
++    }
++    s.meas_valid = (uint8_t)(meas_valid != 0);
++    s.estop_open = (uint8_t)(estop_open != 0);
++    s.drive_fault = (uint8_t)(drive_fault != 0);
++    ArmOutputs o;
++    arm_app_tick(&g_app, &s, &o);
++    for (uint32_t j = 0u; j < ARM_NJ; ++j) {
++        tau_out[j] = (double)o.tau[j];
++    }
++    out_io[0] = (int)o.brake_release;
++    out_io[1] = (int)o.fault_phase;
++    return (int)o.state;
++}
++
++void arm_fil_vel_max(double out[4])
++{
++    for (uint32_t j = 0u; j < ARM_NJ; ++j) {
++        out[j] = (double)g_app.cfg.vel_max[j];
++    }
++}
++
++void arm_fil_timing(uint32_t out[3])
++{
++    out[0] = g_app.cfg.brake_engage_ms;
++    out[1] = g_app.cfg.brake_release_ms;
++    out[2] = g_app.cfg.powerdown_ramp_ms;
++}
++
+ int arm_fil_tx(uint8_t *dst, int cap)
+ {
+     if (cap <= 0) {
+diff -ruN -x build baseline-fw/firmware/arm_proto.c fw/firmware/arm_proto.c
+--- baseline-fw/firmware/arm_proto.c	2026-11-26 09:04:18.000000000 +0700
++++ fw/firmware/arm_proto.c	2026-11-27 00:36:58.000000000 +0700
+@@ -65,6 +65,9 @@
+     }
+     o += 64u;
+     arm_put_f32(&out[o], m->payload_kg);
++    out[o + 4u] = m->fault_phase;
++    out[o + 5u] = m->brake_release;
++    arm_put_u16(&out[o + 6u], 0u);
+     return ARM_STATUS_LEN;
+ }
+ 
+@@ -89,5 +92,7 @@
+         m->q_ref[j] = arm_get_f32(&in[64u + 4u * j]);
+     }
+     m->payload_kg = arm_get_f32(&in[80u]);
++    m->fault_phase = in[84u];
++    m->brake_release = in[85u];
+     return 0;
+ }
+diff -ruN -x build baseline-fw/firmware/arm_proto.h fw/firmware/arm_proto.h
+--- baseline-fw/firmware/arm_proto.h	2026-11-26 09:04:08.000000000 +0700
++++ fw/firmware/arm_proto.h	2026-11-27 00:36:58.000000000 +0700
+@@ -15,7 +15,7 @@
+  *  0x26 CMD_STATUS     - (status request; also serves as heartbeat)          0 B
+  *  0x27 CMD_PAYLOAD    f32 payload_kg                                        4 B
+  *  0x28 CMD_CTRL_MODE  u8 mode (0 PD+gravity, 1 computed torque)             1 B
+- *  0xA1 STATUS         see ArmStatusMsg                                      ARM_STATUS_LEN
++ *  0xA1 STATUS         see ArmStatusMsg (A5B: +fault_phase, +brake_release)  ARM_STATUS_LEN
+  *  0xA2 ACK            u32 seq, u8 msg_type, u8 code, u16 rsv, f32 duration  12 B
+  * Any frame that decodes (CRC ok) refreshes the host-loss timer.
+  */
+@@ -78,9 +78,12 @@
+     float    tau[ARM_NJ];
+     float    q_ref[ARM_NJ];
+     float    payload_kg;
++    uint8_t  fault_phase;    /* A5B: ArmFaultPhase */
++    uint8_t  brake_release;  /* A5B: bit j = brake j released (energised) */
+ } ArmStatusMsg;
+ 
+-#define ARM_STATUS_LEN (16u + 16u * ARM_NJ + 4u)
++/* A5: 84 B. A5B appends u8 fault_phase, u8 brake_release, u16 reserved = 88 B. */
++#define ARM_STATUS_LEN (16u + 16u * ARM_NJ + 4u + 4u)
+ #define ARM_ACK_LEN 12u
+ 
+ void     arm_put_u16(uint8_t *dst, uint16_t v);
+diff -ruN -x build baseline-fw/firmware/arm_safety.c fw/firmware/arm_safety.c
+--- baseline-fw/firmware/arm_safety.c	2026-11-26 09:03:49.000000000 +0700
++++ fw/firmware/arm_safety.c	2026-11-27 01:08:05.000000000 +0700
+@@ -12,6 +12,7 @@
+     memset(s, 0, sizeof(*s));
+     s->state = ARM_ST_IDLE;
+     s->reason = ARM_RSN_POWER_ON;
++    s->phase = (uint8_t)ARM_FPH_NONE;
+ }
+ 
+ const char *arm_state_name(ArmState st)
+@@ -26,6 +27,19 @@
+     }
+ }
+ 
++const char *arm_fault_phase_name(ArmFaultPhase ph)
++{
++    switch (ph) {
++    case ARM_FPH_NONE:      return "NONE";
++    case ARM_FPH_STOP:      return "STOP";
++    case ARM_FPH_HOLD:      return "HOLD";
++    case ARM_FPH_POWERDOWN: return "POWERDOWN";
++    case ARM_FPH_BRAKED:    return "BRAKED";
++    case ARM_FPH_OFF:       return "OFF";
++    default:                return "?";
++    }
++}
++
+ static uint8_t finite_all(const float v[ARM_NJ])
+ {
+     for (uint32_t j = 0u; j < ARM_NJ; ++j) {
+@@ -66,6 +80,16 @@
+     return 0u;
+ }
+ 
++static uint8_t tracking_lost(const ArmConfig *cfg, const ArmSafetyIn *in)
++{
++    for (uint32_t j = 0u; j < ARM_NJ; ++j) {
++        if (!(fabsf(in->q[j] - in->q_ref[j]) <= cfg->track_err_max_rad)) {
++            return 1u;
++        }
++    }
++    return 0u;
++}
++
+ static void go(ArmSafety *s, ArmState st, ArmReason rsn)
+ {
+     if (s->state != st) {
+@@ -75,11 +99,134 @@
+     s->reason = rsn;
+ }
+ 
+-static void fault(ArmSafety *s, ArmReason rsn)
++static void set_phase(ArmSafety *s, ArmFaultPhase ph)
++{
++    s->phase = (uint8_t)ph;
++    s->phase_ms = 0u;
++}
++
++/* Fault with immediate torque cut and brake engagement (Category-0 style). */
++static void fault_cut(ArmSafety *s, ArmReason rsn)
+ {
+     go(s, ARM_ST_FAULT, rsn);
+     s->braking = 0u;
+     s->homed = 0u;
++    s->home_pending = 0u;
++    set_phase(s, ARM_FPH_OFF);
++}
++
++/* Fault with a controlled stop first (Category-1 style), unless legacy policy. */
++static void fault_stop(ArmSafety *s, const ArmConfig *cfg, ArmReason rsn, ArmSafetyActions *act)
++{
++    if (cfg->fault_policy == (uint8_t)ARM_FAULT_POLICY_TORQUE_OFF) {
++        fault_cut(s, rsn);
++        return;
++    }
++    go(s, ARM_ST_FAULT, rsn);
++    s->braking = 0u;
++    s->homed = 0u;
++    s->home_pending = 0u;
++    set_phase(s, ARM_FPH_STOP);
++    act->start_fault_stop = 1u;
++}
++
++static void enter_hold(ArmSafety *s, const ArmConfig *cfg, ArmSafetyActions *act)
++{
++    set_phase(s, ARM_FPH_HOLD);
++    if ((cfg->brake_mask & ARM_LOAD_BRAKES) == ARM_LOAD_BRAKES && cfg->park_wrist != 0u &&
++        (cfg->brake_mask & (1u << 3u)) == 0u) {
++        act->start_park = 1u;
++    }
++}
++
++static void fault_progress(ArmSafety *s, const ArmConfig *cfg, const ArmSafetyIn *in,
++                           uint8_t sensors_ok, uint8_t at_rest, uint8_t host_fresh,
++                           ArmSafetyActions *act)
++{
++    const uint8_t has_brake = (uint8_t)((cfg->brake_mask & ARM_LOAD_BRAKES) == ARM_LOAD_BRAKES);
++    const uint8_t live = (uint8_t)((s->phase == (uint8_t)ARM_FPH_STOP ||
++                                    s->phase == (uint8_t)ARM_FPH_HOLD ||
++                                    s->phase == (uint8_t)ARM_FPH_POWERDOWN) ? 1u : 0u);
++    if (s->phase_ms < UINT32_MAX) {
++        s->phase_ms += ARM_DT_MS;
++    }
++
++    /* Torque still on: anything that makes control impossible cuts it now. */
++    if (live != 0u) {
++        if (in->estop_open != 0u || sensors_ok == 0u || in->ctrl_nonfinite != 0u) {
++            set_phase(s, ARM_FPH_OFF);
++            return;
++        }
++        if (s->phase == (uint8_t)ARM_FPH_HOLD && tracking_lost(cfg, in) != 0u) {
++            set_phase(s, ARM_FPH_OFF);
++            return;
++        }
++    }
++
++    switch ((ArmFaultPhase)s->phase) {
++    case ARM_FPH_STOP:
++        if (in->traj_idle != 0u && at_rest != 0u) {
++            enter_hold(s, cfg, act);
++        } else if (s->phase_ms >= cfg->fault_stop_timeout_ms) {
++            if (has_brake != 0u) {
++                set_phase(s, ARM_FPH_POWERDOWN);
++            } else {
++                enter_hold(s, cfg, act);
++            }
++        }
++        break;
++
++    case ARM_FPH_HOLD:
++        if (has_brake == 0u) {
++            /* No brake fitted: keep holding. Reset re-arms without dropping torque. */
++            if (in->req_reset != 0u && in->estop_open == 0u && host_fresh != 0u &&
++                at_rest != 0u && in->drive_fault == 0u && inside_limits(cfg, in->q) != 0u) {
++                go(s, ARM_ST_ARMED, ARM_RSN_RESET);
++                set_phase(s, ARM_FPH_NONE);
++                act->capture_hold = 1u;
++            }
++        } else if ((s->phase_ms >= cfg->fault_hold_ms && in->traj_idle != 0u &&
++                    at_rest != 0u) ||
++                   s->phase_ms >= cfg->fault_hold_timeout_ms) {
++            set_phase(s, ARM_FPH_POWERDOWN);
++        }
++        break;
++
++    case ARM_FPH_POWERDOWN:
++        if (s->phase_ms >= cfg->brake_engage_ms &&
++            s->phase_ms - cfg->brake_engage_ms >= cfg->powerdown_ramp_ms) {
++            set_phase(s, ARM_FPH_BRAKED);
++        }
++        break;
++
++    case ARM_FPH_BRAKED:
++    case ARM_FPH_OFF:
++        if (in->req_reset != 0u && in->estop_open == 0u && at_rest != 0u &&
++            in->drive_fault == 0u && host_fresh != 0u) {
++            go(s, ARM_ST_IDLE, ARM_RSN_RESET);
++            set_phase(s, ARM_FPH_NONE);
++            act->capture_hold = 1u;
++        }
++        break;
++
++    case ARM_FPH_NONE:
++    default:
++        /* FAULT without a phase cannot happen; fail safe. */
++        set_phase(s, ARM_FPH_OFF);
++        break;
++    }
++}
++
++static float powerdown_scale(const ArmSafety *s, const ArmConfig *cfg)
++{
++    if (s->phase_ms < cfg->brake_engage_ms) {
++        return 1.0f;
++    }
++    const uint32_t t = s->phase_ms - cfg->brake_engage_ms;
++    if (cfg->powerdown_ramp_ms == 0u || t >= cfg->powerdown_ramp_ms) {
++        return 0.0f;
++    }
++    return 1.0f - (float)t / (float)cfg->powerdown_ramp_ms;
+ }
+ 
+ void arm_safety_step(ArmSafety *s, const ArmConfig *cfg, const ArmSafetyIn *in,
+@@ -103,29 +250,29 @@
+     const uint8_t torque_state =
+         (uint8_t)((s->state == ARM_ST_ARMED || s->state == ARM_ST_HOMING ||
+                    s->state == ARM_ST_RUN) ? 1u : 0u);
++    const uint8_t was_fault = (uint8_t)((s->state == ARM_ST_FAULT) ? 1u : 0u);
+ 
+-    /* ---- 1. Hard faults (same-tick torque removal) ---- */
+-    if (s->state != ARM_ST_FAULT) {
++    /* ---- 1. Hard faults (detected on the same tick) ---- */
++    if (was_fault == 0u) {
+         if (in->estop_open != 0u) {
+-            fault(s, ARM_RSN_ESTOP);
++            fault_cut(s, ARM_RSN_ESTOP);
+         } else if (torque_state != 0u) {
+             if (sensors_ok == 0u) {
+-                fault(s, ARM_RSN_SENSOR_INVALID);
++                fault_cut(s, ARM_RSN_SENSOR_INVALID);
++            } else if (in->ctrl_nonfinite != 0u) {
++                fault_cut(s, ARM_RSN_NONFINITE);
+             } else if (inside_limits(cfg, in->q) == 0u) {
+-                fault(s, ARM_RSN_JOINT_LIMIT);
++                fault_stop(s, cfg, ARM_RSN_JOINT_LIMIT, act);
+             } else if (over_velocity(cfg, in->qd) != 0u) {
+-                fault(s, ARM_RSN_VEL_LIMIT);
+-            } else if (in->ctrl_nonfinite != 0u) {
+-                fault(s, ARM_RSN_NONFINITE);
++                fault_stop(s, cfg, ARM_RSN_VEL_LIMIT, act);
+             } else if (in->sat_ms >= cfg->sat_fault_ms) {
+-                fault(s, ARM_RSN_TORQUE_SAT);
+-            } else {
+-                for (uint32_t j = 0u; j < ARM_NJ; ++j) {
+-                    if (!(fabsf(in->q[j] - in->q_ref[j]) <= cfg->track_err_max_rad)) {
+-                        fault(s, ARM_RSN_TRACKING);
+-                        break;
+-                    }
+-                }
++                fault_stop(s, cfg, ARM_RSN_TORQUE_SAT, act);
++            } else if (in->drive_fault != 0u) {
++                fault_stop(s, cfg, ARM_RSN_DRIVE_FAULT, act);
++            } else if (tracking_lost(cfg, in) != 0u) {
++                fault_stop(s, cfg, ARM_RSN_TRACKING, act);
++            } else if (host_fresh == 0u) {
++                fault_stop(s, cfg, ARM_RSN_HOST_LOSS, act);
+             }
+         }
+     }
+@@ -133,10 +280,8 @@
+     /* ---- 2. Normal transitions ---- */
+     switch (s->state) {
+     case ARM_ST_FAULT:
+-        if (torque_state == 0u && in->req_reset != 0u && in->estop_open == 0u &&
+-            at_rest != 0u) {
+-            go(s, ARM_ST_IDLE, ARM_RSN_RESET);
+-            act->capture_hold = 1u;
++        if (was_fault != 0u) {
++            fault_progress(s, cfg, in, sensors_ok, at_rest, host_fresh, act);
+         }
+         break;
+ 
+@@ -146,6 +291,7 @@
+             inside_limits(cfg, in->q) != 0u && in->estop_open == 0u) {
+             go(s, ARM_ST_ARMED, ARM_RSN_ARM_CMD);
+             s->homed = 0u;
++            s->home_pending = 0u;
+         }
+         break;
+ 
+@@ -153,11 +299,21 @@
+         if (in->req_disarm != 0u && at_rest != 0u) {
+             go(s, ARM_ST_IDLE, ARM_RSN_DISARM_CMD);
+             s->homed = 0u;
++            s->home_pending = 0u;
+             act->capture_hold = 1u;
+-        } else if (in->req_home != 0u && host_fresh != 0u) {
+-            go(s, ARM_ST_HOMING, ARM_RSN_HOME_CMD);
+-            s->braking = 0u;
+-            act->start_homing = 1u;
++        } else {
++            if (in->req_home != 0u && host_fresh != 0u) {
++                s->home_pending = 1u;
++            }
++            const uint8_t released =
++                (uint8_t)((cfg->brake_mask == 0u || s->brake_rel_ms >= cfg->brake_release_ms)
++                              ? 1u : 0u);
++            if (s->home_pending != 0u && host_fresh != 0u && released != 0u) {
++                go(s, ARM_ST_HOMING, ARM_RSN_HOME_CMD);
++                s->braking = 0u;
++                s->home_pending = 0u;
++                act->start_homing = 1u;
++            }
+         }
+         break;
+ 
+@@ -167,10 +323,6 @@
+                 s->braking = 0u;
+                 go(s, ARM_ST_ARMED, s->reason);
+             }
+-        } else if (host_fresh == 0u) {
+-            s->braking = 1u;
+-            s->reason = ARM_RSN_HOST_LOSS;
+-            act->start_brake = 1u;
+         } else if (in->req_stop != 0u) {
+             s->braking = 1u;
+             s->reason = ARM_RSN_STOP_CMD;
+@@ -190,16 +342,7 @@
+         break;
+ 
+     case ARM_ST_RUN:
+-        if (s->braking != 0u) {
+-            if (in->traj_idle != 0u) {
+-                s->braking = 0u;
+-                go(s, ARM_ST_ARMED, ARM_RSN_HOST_LOSS);
+-            }
+-        } else if (host_fresh == 0u) {
+-            s->braking = 1u;
+-            s->reason = ARM_RSN_HOST_LOSS;
+-            act->start_brake = 1u;
+-        } else if (in->req_disarm != 0u && at_rest != 0u && in->traj_idle != 0u) {
++        if (in->req_disarm != 0u && at_rest != 0u && in->traj_idle != 0u) {
+             go(s, ARM_ST_IDLE, ARM_RSN_DISARM_CMD);
+             s->homed = 0u;
+             act->capture_hold = 1u;
+@@ -210,12 +353,37 @@
+         break;
+ 
+     default:
+-        fault(s, ARM_RSN_NONFINITE);
++        fault_cut(s, ARM_RSN_NONFINITE);
+         break;
+     }
+ 
+-    act->torque_enable =
+-        (uint8_t)((s->state == ARM_ST_ARMED || s->state == ARM_ST_HOMING ||
+-                   s->state == ARM_ST_RUN) ? 1u : 0u);
++    /* ---- 3. Actuator commands ---- */
++    float scale = 0.0f;
++    uint8_t release = 0u;
++    if (s->state == ARM_ST_ARMED || s->state == ARM_ST_HOMING || s->state == ARM_ST_RUN) {
++        scale = 1.0f;
++        release = cfg->brake_mask;
++    } else if (s->state == ARM_ST_FAULT) {
++        if (s->phase == (uint8_t)ARM_FPH_STOP || s->phase == (uint8_t)ARM_FPH_HOLD) {
++            scale = 1.0f;
++            release = cfg->brake_mask;
++        } else if (s->phase == (uint8_t)ARM_FPH_POWERDOWN) {
++            scale = powerdown_scale(s, cfg);
++        }
++    }
++    if (s->state != ARM_ST_FAULT) {
++        s->phase = (uint8_t)ARM_FPH_NONE;
++    }
++    if (release != 0u) {
++        if (s->brake_rel_ms < 0xFFFFFFF0u) {
++            s->brake_rel_ms += ARM_DT_MS;
++        }
++    } else {
++        s->brake_rel_ms = 0u;
++    }
++    act->torque_scale = scale;
++    act->torque_enable = (uint8_t)((scale > 0.0f) ? 1u : 0u);
++    act->brake_release = release;
++    act->fault_phase = s->phase;
+     act->accept_moves = (uint8_t)((s->state == ARM_ST_RUN && s->braking == 0u) ? 1u : 0u);
+ }
+diff -ruN -x build baseline-fw/firmware/arm_safety.h fw/firmware/arm_safety.h
+--- baseline-fw/firmware/arm_safety.h	2026-11-26 09:03:15.000000000 +0700
++++ fw/firmware/arm_safety.h	2026-11-27 01:08:05.000000000 +0700
+@@ -1,22 +1,50 @@
+ /*
+- * ARM_A5 safety supervisor (IDLE, ARMED, HOMING, RUN, FAULT).
++ * ARM_A5B safety supervisor (IDLE, ARMED, HOMING, RUN, FAULT).
+  *
+  * Structured like WBR firmware/safety_fsm.[ch]: a pure step function over an
+  * explicit SafetyInputs-style struct, returning state + reason + action flags.
+  * The caller (arm_app) owns the trajectory and torque output.
+  *
+- *  IDLE   torque off. arm request + host fresh + sensors valid + inside soft limits -> ARMED.
+- *  ARMED  torque on, holds captured position with gravity compensation.
+- *         home request (host fresh) -> HOMING. disarm (at rest) -> IDLE.
++ *  IDLE   torque off, brakes engaged. arm request + host fresh + sensors valid +
++ *         inside soft limits -> ARMED.
++ *  ARMED  torque on, brakes released, holds captured position with gravity comp.
++ *         home request (host fresh) -> HOMING once the brakes have been released
++ *         for brake_release_ms. disarm (at rest) -> IDLE.
+  *  HOMING follows a slow quintic to home_q. Arrival -> RUN.
+- *         host loss or stop request -> controlled brake -> ARMED.
+- *  RUN    accepts move commands. host loss -> controlled brake -> ARMED (holding).
++ *         stop request -> controlled brake -> ARMED.
++ *  RUN    accepts move commands.
+  *         disarm (at rest, queue empty) -> IDLE.
+- *  FAULT  torque off, latched. reset request + e-stop closed + sensors valid + at rest -> IDLE.
++ *  FAULT  latched. The fault phase says what the actuators do:
+  *
+- * Hard faults from any non-FAULT state (same tick, torque zero): e-stop open,
+- * invalid sensors, soft joint limit, velocity limit, non-finite control, tracking
+- * error, continuous torque saturation. Like WBR, e-stop always removes torque at once.
++ *   OFF       torque cut on the fault tick, brakes engaged on the same tick.
++ *             Used for: e-stop open (always), invalid/non-finite sensors and
++ *             non-finite control output (no feedback/command to stop with), and
++ *             every fault under the legacy TORQUE_OFF policy.
++ *   STOP      controlled stop from the MEASURED state (quintic velocity ramp at
++ *             brake_fraction of the acceleration cap), torque on, brakes released.
++ *             Used for: soft joint limit, velocity limit, torque saturation,
++ *             tracking error, drive warning and host timeout while powered.
++ *             -> HOLD at rest (or POWERDOWN on timeout with both load brakes).
++ *   HOLD      gravity hold of the stopped pose. With both load brakes the unbraked
++ *             wrist is parked at its gravity-neutral angle (park_wrist). After
++ *             fault_hold_ms at rest (or fault_hold_timeout_ms) -> POWERDOWN.
++ *             Without both load brakes the arm stays in HOLD: cutting torque would
++ *             drop the load (hardware requirement, see ARM_A5B_REPORT.md).
++ *   POWERDOWN brakes commanded engaged; full torque kept for brake_engage_ms
++ *             (covers the brake's engagement delay), then a linear ramp to zero
++ *             over powerdown_ramp_ms.  -> BRAKED.
++ *   BRAKED    torque off, brakes engaged.
++ *
++ *  In STOP/HOLD/POWERDOWN, e-stop open, invalid sensors or non-finite control
++ *  -> OFF on that tick; in HOLD a tracking error above track_err_max -> OFF.
++ *  Reset: from OFF/BRAKED (e-stop closed, host fresh, sensors valid, at rest
++ *  and drive healthy) -> IDLE;
++ *  from a brake-less HOLD (e-stop closed, host fresh, at rest, inside limits and
++ *  drive healthy) -> ARMED
++ *  (torque stays on; re-homing needed). Reset is refused in STOP/POWERDOWN.
++ *
++ * Hard faults are detected from ARMED/HOMING/RUN on the same tick (e-stop from
++ * any non-FAULT state). Like WBR, e-stop always removes torque at once.
+  */
+ #ifndef ARM_SAFETY_H
+ #define ARM_SAFETY_H
+@@ -47,9 +75,19 @@
+     ARM_RSN_TORQUE_SAT = 12,
+     ARM_RSN_TRACKING = 13,
+     ARM_RSN_SENSOR_INVALID = 14,
+-    ARM_RSN_NONFINITE = 15
++    ARM_RSN_NONFINITE = 15,
++    ARM_RSN_DRIVE_FAULT = 16
+ } ArmReason;
+ 
++typedef enum {
++    ARM_FPH_NONE = 0,
++    ARM_FPH_STOP = 1,
++    ARM_FPH_HOLD = 2,
++    ARM_FPH_POWERDOWN = 3,
++    ARM_FPH_BRAKED = 4,
++    ARM_FPH_OFF = 5
++} ArmFaultPhase;
++
+ typedef struct {
+     uint8_t  estop_open;      /* 1 = wired e-stop chain open (WBR PD7 style) */
+     uint8_t  meas_valid;      /* 1 = all joint feedback fresh and plausible */
+@@ -66,6 +104,7 @@
+     uint8_t  req_home;
+     uint8_t  req_stop;
+     uint8_t  req_reset;
++    uint8_t  drive_fault;     /* 1 = a joint drive reports a warning/error state */
+ } ArmSafetyIn;
+ 
+ typedef struct {
+@@ -75,19 +114,29 @@
+     uint8_t   host_lost;   /* host timeout currently active */
+     uint8_t   homed;       /* homing completed since last arm */
+     uint32_t  transitions;
++    uint8_t   phase;       /* ArmFaultPhase (NONE outside FAULT) */
++    uint8_t   home_pending;/* home requested while brakes still releasing */
++    uint32_t  phase_ms;    /* ms since the current fault phase began */
++    uint32_t  brake_rel_ms;/* ms the brakes have been commanded released */
+ } ArmSafety;
+ 
+ typedef struct {
+-    uint8_t torque_enable;  /* 1 = control torque may be sent */
+-    uint8_t capture_hold;   /* 1 = reset trajectory to measured q */
+-    uint8_t start_homing;   /* 1 = plan the homing segment now */
+-    uint8_t start_brake;    /* 1 = replace motion by a controlled stop now */
+-    uint8_t accept_moves;   /* 1 = move commands may be queued */
++    uint8_t torque_enable;    /* 1 = control torque may be sent */
++    uint8_t capture_hold;     /* 1 = reset trajectory to measured q */
++    uint8_t start_homing;     /* 1 = plan the homing segment now */
++    uint8_t start_brake;      /* 1 = replace motion by a controlled stop now */
++    uint8_t accept_moves;     /* 1 = move commands may be queued */
++    uint8_t start_fault_stop; /* 1 = controlled stop from the measured state now */
++    uint8_t start_park;       /* 1 = plan the wrist park segment now */
++    uint8_t brake_release;    /* bit j = energise (release) brake j; 0 = engaged */
++    uint8_t fault_phase;      /* copy of ArmSafety.phase */
++    float   torque_scale;     /* 0..1 multiplier on the control torque */
+ } ArmSafetyActions;
+ 
+ void arm_safety_init(ArmSafety *s);
+ void arm_safety_step(ArmSafety *s, const ArmConfig *cfg, const ArmSafetyIn *in,
+                      ArmSafetyActions *act);
+ const char *arm_state_name(ArmState st);
++const char *arm_fault_phase_name(ArmFaultPhase ph);
+ 
+ #endif /* ARM_SAFETY_H */
+diff -ruN -x build baseline-fw/firmware/arm_traj.c fw/firmware/arm_traj.c
+--- baseline-fw/firmware/arm_traj.c	2026-11-26 09:02:43.000000000 +0700
++++ fw/firmware/arm_traj.c	2026-11-27 00:36:58.000000000 +0700
+@@ -135,6 +135,21 @@
+     arm_seg_sample(&tr->cur, 0.0f, &tr->ref);
+ }
+ 
++void arm_traj_brake_from(ArmTraj *tr, const float q[ARM_NJ], const float qd[ARM_NJ],
++                         const float vel_max[ARM_NJ], const float acc_max[ARM_NJ],
++                         float fraction)
++{
++    if (tr == NULL || q == NULL || qd == NULL || vel_max == NULL) {
++        return;
++    }
++    arm_traj_reset(tr, q);
++    for (uint32_t j = 0u; j < ARM_NJ; ++j) {
++        const float v = isfinite(qd[j]) ? qd[j] : 0.0f;
++        tr->ref.qd[j] = clampf(v, -vel_max[j], vel_max[j]);
++    }
++    arm_traj_brake(tr, acc_max, fraction);
++}
++
+ static uint8_t pop(ArmTraj *tr)
+ {
+     if (tr->count == 0u) {
+diff -ruN -x build baseline-fw/firmware/arm_traj.h fw/firmware/arm_traj.h
+--- baseline-fw/firmware/arm_traj.h	2026-11-26 09:02:22.000000000 +0700
++++ fw/firmware/arm_traj.h	2026-11-27 00:36:58.000000000 +0700
+@@ -61,6 +61,12 @@
+ /* Drop the queue and replace the motion with a BRAKE from the current reference. */
+ void arm_traj_brake(ArmTraj *tr, const float acc_max[ARM_NJ], float fraction);
+ 
++/* Fault stop: drop everything and BRAKE from the measured state (q, qd), with
++ * qd clamped to +/- vel_max (non-finite -> 0). */
++void arm_traj_brake_from(ArmTraj *tr, const float q[ARM_NJ], const float qd[ARM_NJ],
++                         const float vel_max[ARM_NJ], const float acc_max[ARM_NJ],
++                         float fraction);
++
+ /* Advance by dt and refresh tr->ref. */
+ void arm_traj_step(ArmTraj *tr, float dt_s);
+ 
+diff -ruN -x build baseline-fw/target/main.c fw/target/main.c
+--- baseline-fw/target/main.c	2026-11-26 09:07:20.000000000 +0700
++++ fw/target/main.c	2026-11-27 00:36:58.000000000 +0700
+@@ -17,6 +17,7 @@
+     float    qd[ARM_NJ];
+     uint32_t stamp_ms[ARM_NJ];
+     uint8_t  seen[ARM_NJ];
++    uint8_t  status[ARM_NJ];   /* last Damiao status nibble */
+     uint32_t now_ms;
+ } JointCache;
+ 
+@@ -45,6 +46,7 @@
+         jc->qd[k] = fb.vel;
+         jc->stamp_ms[k] = jc->now_ms;
+         jc->seen[k] = 1u;
++        jc->status[k] = fb.status_nibble;
+     }
+ }
+ 
+@@ -71,6 +73,7 @@
+ 
+         ArmSensors s;
+         uint8_t valid = 1u;
++        uint8_t drive_bad = 0u;
+         for (uint32_t j = 0u; j < ARM_NJ; ++j) {
+             s.q[j] = g_joints.q[j];
+             s.qd[j] = g_joints.qd[j];
+@@ -78,12 +81,20 @@
+                 (g_joints.now_ms - g_joints.stamp_ms[j]) > TARGET_JOINT_STALE_MS) {
+                 valid = 0u;
+             }
++            /* While torque is on, every drive must report "enabled". */
++            if (g_joints.seen[j] != 0u && g_app.last_tau[j] != 0.0f &&
++                damiao_status_is_healthy(g_joints.status[j],
++                                         (uint8_t)DAMIAO_DRIVE_STATUS_ENABLED_DEFAULT) == 0u) {
++                drive_bad = 1u;
++            }
+         }
+         s.meas_valid = valid;
+         s.estop_open = target_estop_open();
++        s.drive_fault = drive_bad;
+ 
+         ArmOutputs out;
+         arm_app_tick(&g_app, &s, &out);
++        target_brake_set(out.brake_release);
+ 
+         uint8_t frames[ARM_NJ][DAMIAO_CAN_DLC];
+         if (out.torque_enable != 0u &&
+diff -ruN -x build baseline-fw/target/target_io.c fw/target/target_io.c
+--- baseline-fw/target/target_io.c	2026-11-26 09:07:08.000000000 +0700
++++ fw/target/target_io.c	2026-11-27 00:36:58.000000000 +0700
+@@ -47,3 +47,8 @@
+     (void)len;
+     return 0;
+ }
++
++void target_brake_set(uint8_t release_mask)
++{
++    (void)release_mask; /* stub: GPIO pins for the brake coil drivers not assigned */
++}
+diff -ruN -x build baseline-fw/target/target_io.h fw/target/target_io.h
+--- baseline-fw/target/target_io.h	2026-11-26 09:07:02.000000000 +0700
++++ fw/target/target_io.h	2026-11-27 00:36:58.000000000 +0700
+@@ -23,5 +23,9 @@
+ size_t   target_usb_cdc_write(const uint8_t *src, size_t len);
+ void     target_can_poll(TargetCanRxFn fn, void *ctx);
+ int      target_can_send(uint16_t id, const uint8_t *data, uint8_t len);
++/* A5B: holding-brake coil drivers, bit j = energise (release) brake j. The coils
++ * must also be powered through the e-stop chain so an open chain engages them in
++ * hardware regardless of firmware (stub here). */
++void     target_brake_set(uint8_t release_mask);
+ 
+ #endif /* ARM_TARGET_IO_H */
+diff -ruN -x build baseline-fw/tests/test_arm_proto.c fw/tests/test_arm_proto.c
+--- baseline-fw/tests/test_arm_proto.c	2026-11-26 09:10:36.000000000 +0700
++++ fw/tests/test_arm_proto.c	2026-11-27 01:04:13.000000000 +0700
+@@ -76,10 +76,13 @@
+     return o;
+ }
+ 
++static uint8_t g_brake_mask = 0u; /* A5B tests set 0x06; A5 tests keep the default */
++
+ static void setup(void)
+ {
+     ArmConfig cfg;
+     arm_config_default(&cfg);
++    cfg.brake_mask = g_brake_mask;
+     arm_app_init(&app, &cfg, ARM_CTRL_PD_GRAV);
+     usb_link_rx_init(&host_parser);
+     memset(&rx, 0, sizeof(rx));
+@@ -250,13 +253,13 @@
+     move_joint(q, 1.0f);
+     for (int k = 0; k < 300; ++k) tick(); /* mid-move, no heartbeat */
+     /* last frame at the move; timeout 150 ms then brake */
+-    CHECK(app.safety.braking == 1 || app.safety.state == ARM_ST_ARMED);
+-    for (int k = 0; k < 2000 && app.safety.state != ARM_ST_ARMED; ++k) tick();
+-    CHECK(app.safety.state == ARM_ST_ARMED);
++    CHECK(app.safety.state == ARM_ST_FAULT);
++    for (int k = 0; k < 2000 && app.safety.phase != ARM_FPH_HOLD; ++k) tick();
++    CHECK(app.safety.phase == ARM_FPH_HOLD);
+     CHECK(app.safety.reason == ARM_RSN_HOST_LOSS);
+     ArmOutputs o = tick();
+     CHECK(o.torque_enable == 1);
+-    move_joint(q, 1.0f); /* moves refused until re-homed */
++    move_joint(q, 1.0f); /* a returning host does not clear the latch */
+     tick();
+     CHECK(rx.ack_code == ARM_ACK_BAD_STATE);
+ }
+@@ -368,6 +371,132 @@
+     CHECK(arm_can_unpack_reply(&cfg, 0x099, f8, 8, &out) == -1);
+ }
+ 
++/* ------------------------------------------------------------------ A5B tests */
++
++/* Like bring_to_run, but homing starts only after the brakes have released. */
++static void bring_to_run_braked(void)
++{
++    setup();
++    send_arm(ARM_ARM_ACTION_ARM);
++    ArmOutputs o = tick();
++    CHECK(app.safety.state == ARM_ST_ARMED);
++    CHECK(o.brake_release == g_brake_mask);
++    send(ARM_MSG_CMD_HOME, NULL, 0);
++    int waited = 0;
++    for (int k = 0; k < 1000 && app.safety.state == ARM_ST_ARMED; ++k) {
++        if (k % 20 == 0) send(ARM_MSG_CMD_STATUS, NULL, 0);
++        tick();
++        ++waited;
++    }
++    CHECK(app.safety.state == ARM_ST_HOMING);
++    CHECK(waited >= (int)app.cfg.brake_release_ms - 3);
++    for (int k = 0; k < 10000 && app.safety.state == ARM_ST_HOMING; ++k) {
++        if (k % 20 == 0) send(ARM_MSG_CMD_STATUS, NULL, 0);
++        tick();
++    }
++    CHECK(app.safety.state == ARM_ST_RUN);
++}
++
++static void t_fault_stop_via_app(void)
++{
++    g_brake_mask = 0x06u;
++    bring_to_run_braked();
++    const float q[4] = {0.6f, 0.6f, -1.0f, 0.4f};
++    move_joint(q, 1.0f);
++    for (int k = 0; k < 400; ++k) {
++        if (k % 20 == 0) send(ARM_MSG_CMD_STATUS, NULL, 0);
++        tick();
++    }
++    float v_before[4];
++    memcpy(v_before, sens.qd, sizeof(v_before));
++    CHECK(fabsf(v_before[0]) > 0.5f); /* moving */
++    sens.drive_fault = 1;
++    ArmOutputs o = tick();
++    CHECK(o.state == ARM_ST_FAULT);
++    CHECK(app.safety.reason == ARM_RSN_DRIVE_FAULT);
++    CHECK(o.fault_phase == ARM_FPH_STOP);
++    CHECK(o.torque_enable == 1);
++    CHECK(o.brake_release == 0x06u);
++    /* The stop starts from the measured velocity, then decelerates. */
++    CHECK_NEAR(app.traj.ref.qd[0], v_before[0], 0.05);
++    CHECK(app.traj.cur.kind == ARM_SEG_BRAKE);
++    move_joint(q, 1.0f); /* moves refused in FAULT */
++    tick();
++    CHECK(rx.ack_code == ARM_ACK_BAD_STATE);
++    int saw_hold = 0, saw_pd = 0;
++    for (int k = 0; k < 10000 && app.safety.phase != ARM_FPH_BRAKED; ++k) {
++        if (k % 20 == 0) send(ARM_MSG_CMD_STATUS, NULL, 0);
++        o = tick();
++        if (o.fault_phase == ARM_FPH_HOLD) saw_hold = 1;
++        if (o.fault_phase == ARM_FPH_POWERDOWN) {
++            saw_pd = 1;
++            CHECK(o.brake_release == 0u);
++        }
++        CHECK(o.state == ARM_ST_FAULT);
++    }
++    CHECK(saw_hold == 1);
++    CHECK(saw_pd == 1);
++    CHECK(app.safety.phase == ARM_FPH_BRAKED);
++    o = tick();
++    CHECK(o.torque_enable == 0);
++    CHECK(o.brake_release == 0u);
++    for (int j = 0; j < 4; ++j) CHECK(o.tau[j] == 0.0f);
++    /* Wrist parked at the gravity-neutral angle before power-down. */
++    CHECK_NEAR(sens.q[1] + sens.q[2] + sens.q[3], -1.5707963, 2e-3);
++    /* Status on the wire carries the phase. */
++    send(ARM_MSG_CMD_STATUS, NULL, 0);
++    tick();
++    CHECK(rx.status.state == ARM_ST_FAULT);
++    CHECK(rx.status.fault_phase == ARM_FPH_BRAKED);
++    CHECK(rx.status.brake_release == 0u);
++    CHECK((rx.status.flags & ARM_STATUS_FLAG_TORQUE_EN) == 0);
++    /* Reset from BRAKED -> IDLE (brakes stay engaged). */
++    sens.drive_fault = 0;
++    memset(sens.qd, 0, sizeof(sens.qd));
++    send_arm(ARM_ARM_ACTION_RESET);
++    o = tick();
++    CHECK(app.safety.state == ARM_ST_IDLE);
++    CHECK(o.brake_release == 0u);
++    g_brake_mask = 0u;
++}
++
++static void t_estop_brake_same_tick(void)
++{
++    g_brake_mask = 0x06u;
++    bring_to_run_braked();
++    ArmOutputs o = tick();
++    CHECK(o.brake_release == 0x06u);
++    const float q[4] = {0.6f, 0.6f, -1.0f, 0.4f};
++    move_joint(q, 1.0f);
++    for (int k = 0; k < 100; ++k) tick();
++    sens.estop_open = 1;
++    o = tick();
++    CHECK(o.state == ARM_ST_FAULT);
++    CHECK(o.fault_phase == ARM_FPH_OFF);
++    CHECK(o.torque_enable == 0);
++    CHECK(o.brake_release == 0u);
++    for (int j = 0; j < 4; ++j) CHECK(o.tau[j] == 0.0f);
++    g_brake_mask = 0u;
++}
++
++static void t_status_len_a5b(void)
++{
++    CHECK(ARM_STATUS_LEN == 88u);
++    ArmStatusMsg m, back;
++    memset(&m, 0, sizeof(m));
++    m.state = ARM_ST_FAULT;
++    m.fault_phase = ARM_FPH_POWERDOWN;
++    m.brake_release = 0x06u;
++    m.payload_kg = 0.5f;
++    uint8_t p[ARM_STATUS_LEN];
++    CHECK(arm_status_pack(&m, p, sizeof(p)) == ARM_STATUS_LEN);
++    CHECK(arm_status_unpack(p, ARM_STATUS_LEN, &back) == 0);
++    CHECK(back.fault_phase == ARM_FPH_POWERDOWN);
++    CHECK(back.brake_release == 0x06u);
++    CHECK_NEAR(back.payload_kg, 0.5, 0.0);
++    CHECK(arm_status_unpack(p, 84u, &back) == -1); /* A5 length rejected */
++}
++
+ int main(int argc, char **argv)
+ {
+     static const TestCase cases[] = {
+@@ -383,6 +512,9 @@
+         {"payload_and_mode", t_payload_and_mode},
+         {"can_tunnel", t_can_tunnel},
+         {"damiao_torque_frames", t_damiao_torque_frames},
++        {"fault_stop_via_app", t_fault_stop_via_app},
++        {"estop_brake_same_tick", t_estop_brake_same_tick},
++        {"status_len_a5b", t_status_len_a5b},
+     };
+     return run_named(cases, sizeof(cases) / sizeof(cases[0]), argc, argv);
+ }
+diff -ruN -x build baseline-fw/tests/test_arm_safety.c fw/tests/test_arm_safety.c
+--- baseline-fw/tests/test_arm_safety.c	2026-11-26 09:08:05.000000000 +0700
++++ fw/tests/test_arm_safety.c	2026-11-27 01:09:23.000000000 +0700
+@@ -138,7 +138,23 @@
+     ArmSafetyActions a = step(&s, &in);
+     CHECK(s.state == ARM_ST_FAULT);
+     CHECK(s.reason == ARM_RSN_JOINT_LIMIT);
+-    CHECK(a.torque_enable == 0u);
++    /* A5B: a joint-limit fault starts a controlled stop (torque stays on).
++     * The A5 assertion (torque off at once) still holds under the legacy policy. */
++    CHECK(a.torque_enable == 1u);
++    CHECK(a.start_fault_stop == 1u);
++    CHECK(s.phase == ARM_FPH_STOP);
++    {
++        const ArmConfig keep = cfg;
++        cfg.fault_policy = ARM_FAULT_POLICY_TORQUE_OFF;
++        ArmSafety s2;
++        to_run(&s2);
++        const ArmSafetyActions a2 = step(&s2, &in);
++        CHECK(s2.state == ARM_ST_FAULT);
++        CHECK(s2.reason == ARM_RSN_JOINT_LIMIT);
++        CHECK(a2.torque_enable == 0u);
++        CHECK(s2.phase == ARM_FPH_OFF);
++        cfg = keep;
++    }
+     in = base_in();
+     in.q[1] = cfg.pos_min[1] - 1e-3f;
+     in.q_ref[1] = in.q[1];
+@@ -194,32 +210,27 @@
+     in.traj_idle = 0u;
+     in.host_age_ms = cfg.host_timeout_ms; /* boundary: still fresh */
+     ArmSafetyActions a = step(&s, &in);
+-    CHECK(a.start_brake == 0u);
++    CHECK(a.start_fault_stop == 0u);
+     in.host_age_ms = cfg.host_timeout_ms + 1u;
+     a = step(&s, &in);
+-    CHECK(a.start_brake == 1u);
+-    CHECK(s.braking == 1u);
++    CHECK(a.start_fault_stop == 1u);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(s.phase == ARM_FPH_STOP);
+     CHECK(s.host_lost == 1u);
+     CHECK(a.torque_enable == 1u); /* controlled stop keeps torque */
+     CHECK(a.accept_moves == 0u);
+     a = step(&s, &in);
+-    CHECK(a.start_brake == 0u); /* brake planned once */
++    CHECK(a.start_fault_stop == 0u); /* brake planned once */
+     in.traj_idle = 1u;
+     a = step(&s, &in);
+-    CHECK(s.state == ARM_ST_ARMED);
++    CHECK(s.phase == ARM_FPH_HOLD);
+     CHECK(s.reason == ARM_RSN_HOST_LOSS);
+     CHECK(a.torque_enable == 1u); /* holding with gravity compensation */
+-    /* host loss in ARMED keeps holding */
+-    a = step(&s, &in);
+-    CHECK(s.state == ARM_ST_ARMED);
+-    CHECK(a.torque_enable == 1u);
+-    /* re-home needs a fresh host */
+     in.req_home = 1u;
+-    step(&s, &in);
+-    CHECK(s.state == ARM_ST_ARMED);
+     in.host_age_ms = 1u;
+     step(&s, &in);
+-    CHECK(s.state == ARM_ST_HOMING);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(s.phase == ARM_FPH_HOLD);
+ }
+ 
+ static void t_host_loss_during_homing(void)
+@@ -236,11 +247,11 @@
+     in.traj_idle = 0u;
+     in.host_age_ms = cfg.host_timeout_ms + 10u;
+     ArmSafetyActions a = step(&s, &in);
+-    CHECK(s.state == ARM_ST_HOMING);
+-    CHECK(a.start_brake == 1u);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(a.start_fault_stop == 1u);
+     in.traj_idle = 1u;
+     step(&s, &in);
+-    CHECK(s.state == ARM_ST_ARMED);
++    CHECK(s.phase == ARM_FPH_HOLD);
+     CHECK(s.reason == ARM_RSN_HOST_LOSS);
+ }
+ 
+@@ -309,6 +320,350 @@
+     CHECK(a.torque_enable == 0u);
+ }
+ 
++/* ------------------------------------------------------------------ A5B tests */
++
++/* Arm and home with the current cfg (waits for brake release if fitted). */
++static void to_run_cfg(ArmSafety *s)
++{
++    arm_safety_init(s);
++    ArmSafetyIn in = base_in();
++    in.req_arm = 1u;
++    step(s, &in);
++    CHECK(s->state == ARM_ST_ARMED);
++    in.req_arm = 0u;
++    in.req_home = 1u;
++    step(s, &in);
++    in.req_home = 0u;
++    for (int k = 0; k < 1000 && s->state != ARM_ST_RUN; ++k) {
++        step(s, &in);
++    }
++    CHECK(s->state == ARM_ST_RUN);
++}
++
++static void with_brakes(void)
++{
++    arm_config_default(&cfg);
++    cfg.brake_mask = 0x06u;
++}
++
++static void t_brake_release_sequencing(void)
++{
++    with_brakes();
++    ArmSafety s;
++    arm_safety_init(&s);
++    ArmSafetyIn in = base_in();
++    ArmSafetyActions a = step(&s, &in);
++    CHECK(s.state == ARM_ST_IDLE);
++    CHECK(a.brake_release == 0u); /* unpowered: brakes engaged */
++    in.req_arm = 1u;
++    a = step(&s, &in);
++    CHECK(s.state == ARM_ST_ARMED);
++    CHECK(a.torque_enable == 1u);
++    CHECK(a.brake_release == 0x06u); /* torque on before the brake opens */
++    in.req_arm = 0u;
++    in.req_home = 1u;
++    a = step(&s, &in);
++    CHECK(s.state == ARM_ST_ARMED); /* brake still releasing */
++    in.req_home = 0u;
++    int k = 0;
++    while (s.state == ARM_ST_ARMED && k < 1000) {
++        step(&s, &in);
++        ++k;
++    }
++    CHECK(s.state == ARM_ST_HOMING);
++    CHECK(s.brake_rel_ms >= cfg.brake_release_ms);
++    CHECK(k >= (int)cfg.brake_release_ms - 3 && k <= (int)cfg.brake_release_ms + 1);
++    arm_config_default(&cfg);
++}
++
++static void t_safe_stop_sequence(void)
++{
++    with_brakes();
++    ArmSafety s;
++    to_run_cfg(&s);
++    ArmSafetyIn in = base_in();
++    in.drive_fault = 1u;
++    in.traj_idle = 0u;
++    in.qd[1] = 1.0f;
++    ArmSafetyActions a = step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(s.reason == ARM_RSN_DRIVE_FAULT);
++    CHECK(a.fault_phase == ARM_FPH_STOP);
++    CHECK(a.start_fault_stop == 1u);
++    CHECK(a.torque_enable == 1u);
++    CHECK_NEAR(a.torque_scale, 1.0, 0.0);
++    CHECK(a.brake_release == 0x06u); /* no braking of a moving joint */
++    CHECK(a.accept_moves == 0u);
++    a = step(&s, &in);
++    CHECK(a.start_fault_stop == 0u); /* planned once */
++    CHECK(s.phase == ARM_FPH_STOP);
++    in.req_reset = 1u;               /* reset refused while stopping */
++    step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.req_reset = 0u;
++    in.traj_idle = 1u;
++    in.qd[1] = 0.0f;
++    a = step(&s, &in);
++    CHECK(s.phase == ARM_FPH_HOLD);
++    CHECK(a.start_park == 1u);       /* unbraked wrist is parked */
++    CHECK(a.torque_enable == 1u);
++    CHECK(a.brake_release == 0x06u);
++    in.req_reset = 1u;               /* reset refused in a braked-config HOLD */
++    step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.req_reset = 0u;
++    int k = 0;
++    while (s.phase == ARM_FPH_HOLD && k < 10000) {
++        a = step(&s, &in);
++        ++k;
++    }
++    CHECK(s.phase == ARM_FPH_POWERDOWN);
++    CHECK(k >= (int)cfg.fault_hold_ms - 3 && k <= (int)cfg.fault_hold_ms + 1);
++    CHECK(a.brake_release == 0u);    /* brake commanded on entering POWERDOWN */
++    CHECK(a.torque_enable == 1u);
++    CHECK_NEAR(a.torque_scale, 1.0, 0.0);
++    float scale_mid = -1.0f;
++    k = 0;
++    while (s.phase == ARM_FPH_POWERDOWN && k < 10000) {
++        a = step(&s, &in);
++        ++k;
++        CHECK(a.brake_release == 0u);
++        if (s.phase_ms == cfg.brake_engage_ms + cfg.powerdown_ramp_ms / 2u) {
++            scale_mid = a.torque_scale;
++        }
++        if (s.phase_ms < cfg.brake_engage_ms && s.phase == ARM_FPH_POWERDOWN) {
++            CHECK_NEAR(a.torque_scale, 1.0, 0.0); /* hold until the brake has engaged */
++        }
++    }
++    CHECK_NEAR(scale_mid, 0.5, 1e-6);
++    CHECK(s.phase == ARM_FPH_BRAKED);
++    CHECK(a.torque_enable == 0u);
++    CHECK_NEAR(a.torque_scale, 0.0, 0.0);
++    CHECK(s.state == ARM_ST_FAULT);  /* still latched */
++    in.req_arm = 1u;                 /* arm does not clear the fault */
++    step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.req_arm = 0u;
++    in.req_reset = 1u;
++    a = step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(a.torque_enable == 0u);
++    in.drive_fault = 0u;
++    a = step(&s, &in);
++    CHECK(s.state == ARM_ST_IDLE);
++    CHECK(a.brake_release == 0u);
++    CHECK(a.torque_enable == 0u);
++    arm_config_default(&cfg);
++}
++
++static void t_no_brake_holds(void)
++{
++    arm_config_default(&cfg); /* brake_mask = 0 */
++    ArmSafety s;
++    to_run_cfg(&s);
++    ArmSafetyIn in = base_in();
++    in.drive_fault = 1u;
++    step(&s, &in);
++    CHECK(s.phase == ARM_FPH_STOP);
++    ArmSafetyActions a = step(&s, &in); /* idle + rest -> HOLD */
++    CHECK(s.phase == ARM_FPH_HOLD);
++    CHECK(a.start_park == 0u);          /* nothing to park without a power-down */
++    for (int k = 0; k < 20000; ++k) {
++        a = step(&s, &in);
++    }
++    CHECK(s.phase == ARM_FPH_HOLD);     /* never drops the load */
++    CHECK(a.torque_enable == 1u);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.req_reset = 1u;
++    in.host_age_ms = cfg.host_timeout_ms + 1u; /* re-arm needs a fresh host */
++    step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.host_age_ms = 1u;
++    step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    in.drive_fault = 0u;
++    a = step(&s, &in);
++    CHECK(s.state == ARM_ST_ARMED);
++    CHECK(s.reason == ARM_RSN_RESET);
++    CHECK(a.torque_enable == 1u);
++    CHECK(s.homed == 0u);
++}
++
++static void t_estop_cuts_and_brakes(void)
++{
++    with_brakes();
++    ArmSafety s;
++    to_run_cfg(&s);
++    ArmSafetyIn in = base_in();
++    in.traj_idle = 0u;
++    in.estop_open = 1u;
++    ArmSafetyActions a = step(&s, &in);
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(s.reason == ARM_RSN_ESTOP);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(a.torque_enable == 0u);
++    CHECK_NEAR(a.torque_scale, 0.0, 0.0);
++    CHECK(a.brake_release == 0u); /* same tick */
++    /* e-stop during a controlled stop also cuts on that tick */
++    to_run_cfg(&s);
++    in = base_in();
++    in.drive_fault = 1u;
++    in.traj_idle = 0u;
++    step(&s, &in);
++    CHECK(s.phase == ARM_FPH_STOP);
++    in.estop_open = 1u;
++    a = step(&s, &in);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(s.reason == ARM_RSN_DRIVE_FAULT); /* first reason stays latched */
++    CHECK(a.torque_enable == 0u);
++    CHECK(a.brake_release == 0u);
++    /* ... and during POWERDOWN */
++    to_run_cfg(&s);
++    in = base_in();
++    in.drive_fault = 1u;
++    step(&s, &in);
++    for (int k = 0; k < 10000 && s.phase != ARM_FPH_POWERDOWN; ++k) {
++        step(&s, &in);
++    }
++    CHECK(s.phase == ARM_FPH_POWERDOWN);
++    in.estop_open = 1u;
++    a = step(&s, &in);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(a.torque_enable == 0u);
++    arm_config_default(&cfg);
++}
++
++static void t_cut_classes(void)
++{
++    with_brakes();
++    ArmSafety s;
++    ArmSafetyIn in;
++    /* invalid feedback: nothing to stop with -> OFF */
++    to_run_cfg(&s);
++    in = base_in();
++    in.meas_valid = 0u;
++    ArmSafetyActions a = step(&s, &in);
++    CHECK(s.reason == ARM_RSN_SENSOR_INVALID);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(a.torque_enable == 0u);
++    CHECK(a.brake_release == 0u);
++    /* non-finite control -> OFF */
++    to_run_cfg(&s);
++    in = base_in();
++    in.ctrl_nonfinite = 1u;
++    step(&s, &in);
++    CHECK(s.reason == ARM_RSN_NONFINITE);
++    CHECK(s.phase == ARM_FPH_OFF);
++    /* velocity, saturation, tracking, joint limit -> STOP */
++    to_run_cfg(&s);
++    in = base_in();
++    in.qd[2] = cfg.vel_max[2] * 1.05f;
++    a = step(&s, &in);
++    CHECK(s.reason == ARM_RSN_VEL_LIMIT);
++    CHECK(s.phase == ARM_FPH_STOP);
++    CHECK(a.torque_enable == 1u);
++    to_run_cfg(&s);
++    in = base_in();
++    in.sat_ms = cfg.sat_fault_ms;
++    step(&s, &in);
++    CHECK(s.reason == ARM_RSN_TORQUE_SAT);
++    CHECK(s.phase == ARM_FPH_STOP);
++    to_run_cfg(&s);
++    in = base_in();
++    in.q_ref[1] = in.q[1] + cfg.track_err_max_rad * 1.5f;
++    step(&s, &in);
++    CHECK(s.reason == ARM_RSN_TRACKING);
++    CHECK(s.phase == ARM_FPH_STOP);
++    /* sensors lost during HOLD -> OFF */
++    to_run_cfg(&s);
++    in = base_in();
++    in.drive_fault = 1u;
++    step(&s, &in);
++    step(&s, &in);
++    CHECK(s.phase == ARM_FPH_HOLD);
++    in.meas_valid = 0u;
++    a = step(&s, &in);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(a.torque_enable == 0u);
++    /* hold cannot keep the pose (tracking lost) -> OFF */
++    to_run_cfg(&s);
++    in = base_in();
++    in.drive_fault = 1u;
++    step(&s, &in);
++    step(&s, &in);
++    CHECK(s.phase == ARM_FPH_HOLD);
++    in.q_ref[1] = in.q[1] + cfg.track_err_max_rad * 1.5f;
++    a = step(&s, &in);
++    CHECK(s.phase == ARM_FPH_OFF);
++    CHECK(a.torque_enable == 0u);
++    arm_config_default(&cfg);
++}
++
++static void t_stop_timeout(void)
++{
++    with_brakes();
++    ArmSafety s;
++    to_run_cfg(&s);
++    ArmSafetyIn in = base_in();
++    in.drive_fault = 1u;
++    in.traj_idle = 0u;
++    in.qd[0] = 0.5f; /* never comes to rest */
++    step(&s, &in);
++    int k = 0;
++    while (s.phase == ARM_FPH_STOP && k < 10000) {
++        step(&s, &in);
++        ++k;
++    }
++    CHECK(s.phase == ARM_FPH_POWERDOWN);
++    CHECK(k == (int)cfg.fault_stop_timeout_ms);
++    /* without brakes the timeout falls back to holding, not to torque-off */
++    arm_config_default(&cfg);
++    to_run_cfg(&s);
++    step(&s, &in);
++    for (k = 0; k < 2000; ++k) {
++        step(&s, &in);
++    }
++    CHECK(s.phase == ARM_FPH_HOLD);
++    /* hold timeout with brakes: power down even if never at rest */
++    with_brakes();
++    to_run_cfg(&s);
++    in.traj_idle = 1u;
++    in.qd[0] = 0.0f;
++    step(&s, &in);
++    step(&s, &in);
++    CHECK(s.phase == ARM_FPH_HOLD);
++    in.qd[0] = 0.5f;
++    in.traj_idle = 0u;
++    k = 0;
++    while (s.phase == ARM_FPH_HOLD && k < 20000) {
++        step(&s, &in);
++        ++k;
++    }
++    CHECK(s.phase == ARM_FPH_POWERDOWN);
++    CHECK(k == (int)cfg.fault_hold_timeout_ms);
++    arm_config_default(&cfg);
++}
++
++static void t_partial_brakes_hold(void)
++{
++    with_brakes();
++    cfg.brake_mask = 1u << 1u;
++    ArmSafety s;
++    to_run_cfg(&s);
++    ArmSafetyIn in = base_in();
++    in.host_age_ms = cfg.host_timeout_ms + 1u;
++    ArmSafetyActions a = step(&s, &in);
++    CHECK(a.start_fault_stop == 1u);
++    for (uint32_t tick = 0u; tick <= cfg.fault_hold_timeout_ms; ++tick) {
++        a = step(&s, &in);
++    }
++    CHECK(s.state == ARM_ST_FAULT);
++    CHECK(s.phase == ARM_FPH_HOLD);
++    CHECK(a.torque_enable == 1u);
++    CHECK(a.brake_release == cfg.brake_mask);
++    arm_config_default(&cfg);
++}
++
+ int main(int argc, char **argv)
+ {
+     arm_config_default(&cfg);
+@@ -325,6 +680,13 @@
+         {"stop_cmd", t_stop_cmd},
+         {"fault_latch_reset", t_fault_latch_and_reset},
+         {"disarm_needs_rest", t_disarm_needs_rest},
++        {"brake_release_sequencing", t_brake_release_sequencing},
++        {"safe_stop_sequence", t_safe_stop_sequence},
++        {"no_brake_holds", t_no_brake_holds},
++        {"estop_cuts_and_brakes", t_estop_cuts_and_brakes},
++        {"cut_classes", t_cut_classes},
++        {"stop_timeout", t_stop_timeout},
++        {"partial_brakes_hold", t_partial_brakes_hold},
+     };
+     return run_named(cases, sizeof(cases) / sizeof(cases[0]), argc, argv);
+ }
+diff -ruN -x build baseline-fw/tests/test_arm_traj.c fw/tests/test_arm_traj.c
+--- baseline-fw/tests/test_arm_traj.c	2026-11-26 09:08:33.000000000 +0700
++++ fw/tests/test_arm_traj.c	2026-11-27 00:36:58.000000000 +0700
+@@ -158,6 +158,33 @@
+     CHECK(ticks < 1000); /* stop within 1 s */
+ }
+ 
++/* A5B: fault stop starts from the measured state, clamps |qd| to the cap. */
++static void t_brake_from_measured(void)
++{
++    ArmTraj tr;
++    const float hold[4] = {0.0f, 1.0f, -1.5f, 0.5f};
++    arm_traj_reset(&tr, hold);
++    const float qm[4] = {0.1f, 0.9f, -1.4f, 0.6f};
++    const float vm[4] = {2.0f, -1.0f, 50.0f, NAN};
++    arm_traj_brake_from(&tr, qm, vm, cfg.vel_max, cfg.acc_max, cfg.brake_fraction);
++    for (int j = 0; j < 4; ++j) CHECK_NEAR(tr.ref.q[j], qm[j], 0.0);
++    CHECK_NEAR(tr.ref.qd[0], 2.0, 1e-6);
++    CHECK_NEAR(tr.ref.qd[1], -1.0, 1e-6);
++    CHECK_NEAR(tr.ref.qd[2], cfg.vel_max[2], 1e-5); /* clamped */
++    CHECK_NEAR(tr.ref.qd[3], 0.0, 0.0);             /* non-finite -> 0 */
++    float amax = 0.0f;
++    for (int k = 0; k < 5000 && arm_traj_idle(&tr) == 0u; ++k) {
++        arm_traj_step(&tr, ARM_DT_S);
++        for (int j = 0; j < 4; ++j) {
++            const float a = fabsf(tr.ref.qdd[j]) / cfg.acc_max[j];
++            amax = (a > amax) ? a : amax;
++        }
++    }
++    CHECK(arm_traj_idle(&tr) == 1u);
++    for (int j = 0; j < 4; ++j) CHECK_NEAR(tr.ref.qd[j], 0.0, 0.0);
++    CHECK(amax <= cfg.brake_fraction * 1.001f);
++}
++
+ int main(int argc, char **argv)
+ {
+     arm_config_default(&cfg);
+@@ -167,6 +194,7 @@
+         {"queue_continuity", t_queue_follow_continuity},
+         {"queue_full", t_queue_full},
+         {"brake_profile", t_brake_profile},
++        {"brake_from_measured", t_brake_from_measured},
+     };
+     return run_named(cases, sizeof(cases) / sizeof(cases[0]), argc, argv);
+ }

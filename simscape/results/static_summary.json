@@ -1,0 +1,9 @@
+{
+  "max_relative_error": 4.1599374008642292E-16,
+  "max_absolute_error_Nm": 8.8817841970012523E-16,
+  "max_nonzero_joint_relative_error": 2.7175001239662519E-15,
+  "max_zero_joint_absolute_error_Nm": 0,
+  "pass": true,
+  "poses_per_payload": 10,
+  "numeric_provenance": "All numeric summary fields COMPUTED"
+}

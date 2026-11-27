@@ -1,0 +1,1028 @@
+{
+  "pla": {
+    "status": "COMPUTED from ASSUMED geometry/materials; no hardware identification",
+    "units": "SI",
+    "design_assumptions": {
+      "material": "pla",
+      "beam_width_m": 0.026,
+      "beam_height_m": 0.034,
+      "printed_wall_m": 0.0025,
+      "aluminium_wall_m": 0.0015,
+      "boss_outer_radius_m": 0.022,
+      "boss_inner_radius_m": 0.008,
+      "boss_depth_m": 0.032,
+      "elbow_housing_kg": 0.35,
+      "wrist_housing_kg": 0.18,
+      "shoulder_housing_and_turret_kg": 0.45,
+      "gripper_drive_kg": 0.12,
+      "palm_solid_fraction": 0.45
+    },
+    "lengths_m": [
+      0.19,
+      0.16,
+      0.08
+    ],
+    "densities_kg_m3_ASSUMED": {
+      "pla": 1240,
+      "petg": 1270,
+      "aluminium": 2700
+    },
+    "bodies": {
+      "yaw_turret": {
+        "mass_kg": 0.45,
+        "com_m": [
+          0,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00041156250000000004,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00041156250000000004,
+            0
+          ],
+          [
+            0,
+            0,
+            0.000455625
+          ]
+        ],
+        "components": [
+          {
+            "name": "shoulder_housing_and_turret",
+            "mass_kg": 0.45,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00041156250000000004,
+              0.00041156250000000004,
+              0.000455625
+            ],
+            "description": "ASSUMED carried shoulder motor + turret assembly"
+          }
+        ]
+      },
+      "upper_arm": {
+        "mass_kg": 0.5044990530553322,
+        "com_m": [
+          0.16090696216104336,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00016135181046263551,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0021946969218735067,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0021544769517323147
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.04978600000000001,
+            "com_m": [
+              0.095,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000012653941666666671,
+              0.00009612673336666672,
+              0.00009340027096666666
+            ],
+            "description": "pla hollow beam between annular boss envelopes; rho=1240.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.35,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00012541666666666666,
+              0.00015749999999999998,
+              0.00012541666666666666
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "forearm": {
+        "mass_kg": 0.3242690530553321,
+        "com_m": [
+          0.12440756792644914,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00009783501879596884,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0013428514228170855,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0013187750180092268
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.03955600000000001,
+            "com_m": [
+              0.08,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000010053816666666667,
+              0.0000504654848666667,
+              0.00004829925446666667
+            ],
+            "description": "pla hollow beam between annular boss envelopes; rho=1240.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.18,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.0000645,
+              0.00008099999999999999,
+              0.0000645
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "gripper": {
+        "mass_kg": 0.1717824,
+        "com_m": [
+          0.02332625461048396,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.000048751280000000014,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00004529497912560635,
+            0
+          ],
+          [
+            0,
+            0,
+            0.00007717511032560636
+          ]
+        ],
+        "components": [
+          {
+            "name": "palm",
+            "mass_kg": 0.037497600000000006,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000017111404800000007,
+              0.0000067995648,
+              0.000020311200000000006
+            ],
+            "description": "printed palm; ASSUMED effective 45% solid volume"
+          },
+          {
+            "name": "finger_left",
+            "mass_kg": 0.0071424,
+            "com_m": [
+              0.06,
+              0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3093759999999998e-7,
+              0.0000011451648,
+              9.904128000000001e-7
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "finger_right",
+            "mass_kg": 0.0071424,
+            "com_m": [
+              0.06,
+              -0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3093759999999998e-7,
+              0.0000011451648,
+              9.904128000000001e-7
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "gripper_drive",
+            "mass_kg": 0.12,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000022250000000000002,
+              0.00001525,
+              0.000024999999999999998
+            ],
+            "description": "ASSUMED gripper motor/mechanism lump; fingers are not actuated"
+          }
+        ]
+      }
+    },
+    "moving_mass_excluding_payload_kg": 1.4505505061106643,
+    "armature_kg_m2_ASSUMED": 0.0016,
+    "limitations": [
+      "Diagonal N^2 Jm joint armature; carried rotor cross coupling omitted.",
+      "Housing shapes are inertial lumps, not collision-fitted CAD.",
+      "No stiffness, printed anisotropy, fastener or cable validation.",
+      "Aluminium variant replaces tubes only; bosses and gripper remain PLA."
+    ]
+  },
+  "petg": {
+    "status": "COMPUTED from ASSUMED geometry/materials; no hardware identification",
+    "units": "SI",
+    "design_assumptions": {
+      "material": "petg",
+      "beam_width_m": 0.026,
+      "beam_height_m": 0.034,
+      "printed_wall_m": 0.0025,
+      "aluminium_wall_m": 0.0015,
+      "boss_outer_radius_m": 0.022,
+      "boss_inner_radius_m": 0.008,
+      "boss_depth_m": 0.032,
+      "elbow_housing_kg": 0.35,
+      "wrist_housing_kg": 0.18,
+      "shoulder_housing_and_turret_kg": 0.45,
+      "gripper_drive_kg": 0.12,
+      "palm_solid_fraction": 0.45
+    },
+    "lengths_m": [
+      0.19,
+      0.16,
+      0.08
+    ],
+    "densities_kg_m3_ASSUMED": {
+      "pla": 1240,
+      "petg": 1270,
+      "aluminium": 2700
+    },
+    "bodies": {
+      "yaw_turret": {
+        "mass_kg": 0.45,
+        "com_m": [
+          0,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00041156250000000004,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00041156250000000004,
+            0
+          ],
+          [
+            0,
+            0,
+            0.000455625
+          ]
+        ],
+        "components": [
+          {
+            "name": "shoulder_housing_and_turret",
+            "mass_kg": 0.45,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00041156250000000004,
+              0.00041156250000000004,
+              0.000455625
+            ],
+            "description": "ASSUMED carried shoulder motor + turret assembly"
+          }
+        ]
+      },
+      "upper_arm": {
+        "mass_kg": 0.5082369333711869,
+        "com_m": [
+          0.16042224269190627,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00016222120910286056,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0022366973945544496,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0021962805702969383
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.05099050000000002,
+            "com_m": [
+              0.095,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000012960085416666673,
+              0.00009845238014166672,
+              0.00009565995494166673
+            ],
+            "description": "petg hollow beam between annular boss envelopes; rho=1270.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05362321668559346,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011922228509763614,
+              0.000014692761371852606,
+              0.000011922228509763614
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05362321668559346,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011922228509763614,
+              0.000014692761371852606,
+              0.000011922228509763614
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.35,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00012541666666666666,
+              0.00015749999999999998,
+              0.00012541666666666666
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "forearm": {
+        "mass_kg": 0.3277594333711869,
+        "com_m": [
+          0.12393466223653136,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00009864151118619389,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0013677899841299168,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0013435302792057387
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.04051300000000001,
+            "com_m": [
+              0.08,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00001029705416666667,
+              0.00005168642401666669,
+              0.00004946778481666667
+            ],
+            "description": "petg hollow beam between annular boss envelopes; rho=1270.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05362321668559346,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011922228509763614,
+              0.000014692761371852606,
+              0.000011922228509763614
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05362321668559346,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011922228509763614,
+              0.000014692761371852606,
+              0.000011922228509763614
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.18,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.0000645,
+              0.00008099999999999999,
+              0.0000645
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "gripper": {
+        "mass_kg": 0.1730352,
+        "com_m": [
+          0.02338206330272684,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00004939244000000001,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00004598921364223141,
+            0
+          ],
+          [
+            0,
+            0,
+            0.00007840475124223142
+          ]
+        ],
+        "components": [
+          {
+            "name": "palm",
+            "mass_kg": 0.0384048,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000017525390400000002,
+              0.000006964070400000001,
+              0.000020802600000000006
+            ],
+            "description": "printed palm; ASSUMED effective 45% solid volume"
+          },
+          {
+            "name": "finger_left",
+            "mass_kg": 0.0073152,
+            "com_m": [
+              0.06,
+              0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3652479999999997e-7,
+              0.0000011728704,
+              0.0000010143744
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "finger_right",
+            "mass_kg": 0.0073152,
+            "com_m": [
+              0.06,
+              -0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3652479999999997e-7,
+              0.0000011728704,
+              0.0000010143744
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "gripper_drive",
+            "mass_kg": 0.12,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000022250000000000002,
+              0.00001525,
+              0.000024999999999999998
+            ],
+            "description": "ASSUMED gripper motor/mechanism lump; fingers are not actuated"
+          }
+        ]
+      }
+    },
+    "moving_mass_excluding_payload_kg": 1.4590315667423737,
+    "armature_kg_m2_ASSUMED": 0.0016,
+    "limitations": [
+      "Diagonal N^2 Jm joint armature; carried rotor cross coupling omitted.",
+      "Housing shapes are inertial lumps, not collision-fitted CAD.",
+      "No stiffness, printed anisotropy, fastener or cable validation.",
+      "Aluminium variant replaces tubes only; bosses and gripper remain PLA."
+    ]
+  },
+  "aluminium": {
+    "status": "COMPUTED from ASSUMED geometry/materials; no hardware identification",
+    "units": "SI",
+    "design_assumptions": {
+      "material": "aluminium",
+      "beam_width_m": 0.026,
+      "beam_height_m": 0.034,
+      "printed_wall_m": 0.0025,
+      "aluminium_wall_m": 0.0015,
+      "boss_outer_radius_m": 0.022,
+      "boss_inner_radius_m": 0.008,
+      "boss_depth_m": 0.032,
+      "elbow_housing_kg": 0.35,
+      "wrist_housing_kg": 0.18,
+      "shoulder_housing_and_turret_kg": 0.45,
+      "gripper_drive_kg": 0.12,
+      "palm_solid_fraction": 0.45
+    },
+    "lengths_m": [
+      0.19,
+      0.16,
+      0.08
+    ],
+    "densities_kg_m3_ASSUMED": {
+      "pla": 1240,
+      "petg": 1270,
+      "aluminium": 2700
+    },
+    "bodies": {
+      "yaw_turret": {
+        "mass_kg": 0.45,
+        "com_m": [
+          0,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00041156250000000004,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00041156250000000004,
+            0
+          ],
+          [
+            0,
+            0,
+            0.000455625
+          ]
+        ],
+        "components": [
+          {
+            "name": "shoulder_housing_and_turret",
+            "mass_kg": 0.45,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00041156250000000004,
+              0.00041156250000000004,
+              0.000455625
+            ],
+            "description": "ASSUMED carried shoulder motor + turret assembly"
+          }
+        ]
+      },
+      "upper_arm": {
+        "mass_kg": 0.5221212530553321,
+        "com_m": [
+          0.15868252547742256,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00016699919509596884,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0023033330971872316,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0022620190030460396
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.06740819999999997,
+            "com_m": [
+              0.095,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000018301326300000006,
+              0.00013080038894999996,
+              0.00012697980255000003
+            ],
+            "description": "aluminium hollow beam between annular boss envelopes; rho=2700.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.35,
+            "com_m": [
+              0.19,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.00012541666666666666,
+              0.00015749999999999998,
+              0.00012541666666666666
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "forearm": {
+        "mass_kg": 0.3382702530553321,
+        "com_m": [
+          0.12256951319229521,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.00010232198192930216,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0013876975568222353,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0013627518480143768
+          ]
+        ],
+        "components": [
+          {
+            "name": "hollow_beam",
+            "mass_kg": 0.0535572,
+            "com_m": [
+              0.08,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000014540779799999997,
+              0.0000688436307,
+              0.00006580809630000003
+            ],
+            "description": "aluminium hollow beam between annular boss envelopes; rho=2700.0 kg/m^3"
+          },
+          {
+            "name": "proximal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_boss",
+            "mass_kg": 0.05235652652766605,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000011640601064651087,
+              0.000014345688268580498,
+              0.000011640601064651087
+            ],
+            "description": "printed annular mount; assumed solid walls"
+          },
+          {
+            "name": "distal_motor_housing",
+            "mass_kg": 0.18,
+            "com_m": [
+              0.16,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.0000645,
+              0.00008099999999999999,
+              0.0000645
+            ],
+            "description": "ASSUMED housing assembly mass; includes translating motor mass"
+          }
+        ]
+      },
+      "gripper": {
+        "mass_kg": 0.1717824,
+        "com_m": [
+          0.02332625461048396,
+          0,
+          0
+        ],
+        "inertia_kg_m2": [
+          [
+            0.000048751280000000014,
+            0,
+            0
+          ],
+          [
+            0,
+            0.00004529497912560635,
+            0
+          ],
+          [
+            0,
+            0,
+            0.00007717511032560636
+          ]
+        ],
+        "components": [
+          {
+            "name": "palm",
+            "mass_kg": 0.037497600000000006,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000017111404800000007,
+              0.0000067995648,
+              0.000020311200000000006
+            ],
+            "description": "printed palm; ASSUMED effective 45% solid volume"
+          },
+          {
+            "name": "finger_left",
+            "mass_kg": 0.0071424,
+            "com_m": [
+              0.06,
+              0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3093759999999998e-7,
+              0.0000011451648,
+              9.904128000000001e-7
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "finger_right",
+            "mass_kg": 0.0071424,
+            "com_m": [
+              0.06,
+              -0.025,
+              0
+            ],
+            "inertia_kg_m2": [
+              2.3093759999999998e-7,
+              0.0000011451648,
+              9.904128000000001e-7
+            ],
+            "description": "fixed solid printed finger"
+          },
+          {
+            "name": "gripper_drive",
+            "mass_kg": 0.12,
+            "com_m": [
+              0.02,
+              0,
+              0
+            ],
+            "inertia_kg_m2": [
+              0.000022250000000000002,
+              0.00001525,
+              0.000024999999999999998
+            ],
+            "description": "ASSUMED gripper motor/mechanism lump; fingers are not actuated"
+          }
+        ]
+      }
+    },
+    "moving_mass_excluding_payload_kg": 1.4821739061106642,
+    "armature_kg_m2_ASSUMED": 0.0016,
+    "limitations": [
+      "Diagonal N^2 Jm joint armature; carried rotor cross coupling omitted.",
+      "Housing shapes are inertial lumps, not collision-fitted CAD.",
+      "No stiffness, printed anisotropy, fastener or cable validation.",
+      "Aluminium variant replaces tubes only; bosses and gripper remain PLA."
+    ]
+  }
+}

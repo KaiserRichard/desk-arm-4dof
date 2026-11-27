@@ -1,0 +1,19 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+arm_controller:
+  ros__parameters:
+    joints: [base_yaw, shoulder_pitch, elbow_pitch, wrist_pitch]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    constraints:
+      stopped_velocity_tolerance: 0.02
+      goal_time: 0.5
+      base_yaw: {goal: 0.005}
+      shoulder_pitch: {goal: 0.005}
+      elbow_pitch: {goal: 0.005}
+      wrist_pitch: {goal: 0.005}

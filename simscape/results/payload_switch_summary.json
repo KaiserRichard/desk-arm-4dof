@@ -1,0 +1,8 @@
+{
+  "max_hold_error_rad": [
+    0,
+    0
+  ],
+  "pass": true,
+  "numeric_provenance": "All measurements COMPUTED; selection order off,on ASSUMED"
+}

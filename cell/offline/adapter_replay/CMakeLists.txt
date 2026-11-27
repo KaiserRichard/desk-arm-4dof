@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(trajectory_adapter_fil C)
+enable_testing()
+add_subdirectory(vendor/a5b/fw native)
+target_sources(arm_fil PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_config.c)

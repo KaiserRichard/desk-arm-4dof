@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+
+# MATLAB and Simulink
+slprj/
+*.slxc
+*.asv
+*_rtw/
+simscape/results/closed_simulation.mat
+
+# ROS, replay and C builds
+build/
+install/
+log/
+logs/
+.replay/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.elf
+*.map
+*.exe
+*.log
+*.try*.log

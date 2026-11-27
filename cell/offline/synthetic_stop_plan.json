@@ -1,0 +1,14 @@
+{
+  "provenance": "[ASSUMED] Declared before the scored inherited FIL and cell replay. Synthetic only; no frozen case, route, seed, or witness values are used.",
+  "purpose": "Check whether the existing candidate drive compensation and its STOP-phase disable rule remain bounded across varied wrist-push faults.",
+  "unchanged": "Use inherited plant, native firmware safety/FSM, torque and speed caps, hard limits, trip logic, fault-stop trajectory generation, and brake model. Only synthetic route pose, payload, push ramp, and push torque vary.",
+  "cases": [
+    {"id": "light_shallow", "payload_kg": 0.25, "margin_rad": 0.060, "push_nm": 0.60, "ramp_ms": 80},
+    {"id": "nominal_mid", "payload_kg": 0.50, "margin_rad": 0.050, "push_nm": 0.80, "ramp_ms": 60},
+    {"id": "loaded_deep", "payload_kg": 0.50, "margin_rad": 0.080, "push_nm": 1.10, "ramp_ms": 40},
+    {"id": "light_deep", "payload_kg": 0.25, "margin_rad": 0.090, "push_nm": 0.90, "ramp_ms": 100},
+    {"id": "loaded_shallow", "payload_kg": 0.50, "margin_rad": 0.035, "push_nm": 0.70, "ramp_ms": 30}
+  ],
+  "frozen_development_gate": "All synthetic cases must trip the expected native joint-limit fault; zero post-trip position/speed/torque-cap violations; candidate must not exceed the unchanged hard wrist position limit. Do not select coefficients or alter gates based on any frozen replay.",
+  "profiles": ["baseline", "candidate"]
+}

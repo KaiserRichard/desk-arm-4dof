@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<robot name="arm4">
+  <group name="arm">
+    <chain base_link="base_link" tip_link="tool0"/>
+  </group>
+  <group_state name="home" group="arm">
+    <joint name="base_yaw" value="-0.5235987755982988"/>
+    <joint name="shoulder_pitch" value="1.1344640137963142"/>
+    <joint name="elbow_pitch" value="-1.7453292519943295"/>
+    <joint name="wrist_pitch" value="0.6108652381980153"/>
+  </group_state>
+  <disable_collisions link1="base_link" link2="yaw_turret" reason="Adjacent"/>
+  <disable_collisions link1="yaw_turret" link2="upper_arm" reason="Adjacent"/>
+  <disable_collisions link1="upper_arm" link2="forearm" reason="Adjacent"/>
+  <disable_collisions link1="forearm" link2="gripper" reason="Adjacent"/>
+</robot>

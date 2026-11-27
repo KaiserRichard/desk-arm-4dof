@@ -1,0 +1,5 @@
+{
+  "provenance": "[ASSUMED] Native fault fixtures fixed before the scored campaign; the nominal smoke established feasibility. Do not substitute after injection.",
+  "parents": ["N002", "N082", "N162", "N242", "N322"],
+  "injections": ["estop", "host_loss"]
+}

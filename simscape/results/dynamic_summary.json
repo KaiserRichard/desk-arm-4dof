@@ -1,0 +1,41 @@
+{
+  "closed_rms_rad": [
+    1.2730181722715797E-7,
+    1.3553614479706334E-8,
+    3.1211435489073843E-8,
+    3.9000727927583804E-8
+  ],
+  "closed_max_rad": [
+    6.1771118919917711E-7,
+    5.1499765341134207E-8,
+    1.3367844742262491E-7,
+    1.5832721289577023E-7
+  ],
+  "closed_pass": true,
+  "duration_s": 4.8500000000000005,
+  "samples": 4851,
+  "peak_torque_difference_Nm": [
+    1.7117435354430111E-5,
+    4.3575662727057818E-6,
+    3.3442361402347132E-6,
+    7.1394604445051968E-7
+  ],
+  "open_segment_count": 10,
+  "open_segment_duration_s": 0.5,
+  "open_max_segment_rms_rad": [
+    3.3023613003383183E-7,
+    4.388287069637185E-7,
+    4.4606921744614262E-7,
+    8.6141409434930083E-7
+  ],
+  "open_max_rad": [
+    6.4198590143949019E-7,
+    1.1295668537192327E-6,
+    9.05050606458957E-7,
+    1.4977741670252342E-6
+  ],
+  "open_max_initial_q_error_rad": 0,
+  "open_max_initial_v_error_rad_s": 0,
+  "open_max_replay_torque_error_Nm": 0,
+  "numeric_provenance": "All numeric metrics COMPUTED; segment duration ASSUMED requested"
+}

@@ -1,0 +1,3 @@
+injection,before,after,yaw_q_rad [ASSUMED],yaw_qd_rad_s [ASSUMED],max_abs_torque_Nm [COMPUTED],restart_without_reset
+joint,RUN,FAULT,3.142592653589793,0.0,0.0,FAULT
+velocity,RUN,FAULT,0.0,11.781972450961723,0.0,FAULT

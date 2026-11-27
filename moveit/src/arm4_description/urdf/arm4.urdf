@@ -1,0 +1,236 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="arm4">
+  <!-- Generated. SI. Physical inputs FROM FILE; inherited assumed geometry. -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 .035" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.065" length="0.07" />
+      </geometry>
+      <material name="base">
+        <color rgba=".25 .25 .28 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 .035" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.065" length="0.07" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="yaw_turret">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.45" />
+      <inertia ixx="0.00041156250000000004" ixy="0" ixz="0" iyy="0.00041156250000000004" iyz="0" izz="0.000455625" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.045" length="0.07" />
+      </geometry>
+      <material name="arm">
+        <color rgba=".35 .35 .4 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.045" length="0.07" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="base_yaw" type="revolute">
+    <parent link="base_link" />
+    <child link="yaw_turret" />
+    <origin xyz="0 0 0.1" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-3.141592653589793" upper="3.141592653589793" effort="25.419285435549348" velocity="11.780972450961723" />
+  </joint>
+  <link name="upper_arm">
+    <inertial>
+      <origin xyz="0.16090696216104336 0 0" rpy="0 0 0" />
+      <mass value="0.5044990530553322" />
+      <inertia ixx="0.00016135181046263551" ixy="0" ixz="0" iyy="0.0021946969218735067" iyz="0" izz="0.0021544769517323147" />
+    </inertial>
+    <visual>
+      <origin xyz=".095 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.14599999999999999 0.025999999999999999 0.034000000000000002" />
+      </geometry>
+      <material name="arm">
+        <color rgba=".15 .55 .8 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".095 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.14599999999999999 0.025999999999999999 0.034000000000000002" />
+      </geometry>
+    </collision>
+    <visual>
+      <origin xyz=".19 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.03" length="0.04" />
+      </geometry>
+      <material name="arm">
+        <color rgba=".3 .3 .35 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".19 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.03" length="0.04" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="shoulder_pitch" type="revolute">
+    <parent link="yaw_turret" />
+    <child link="upper_arm" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-1.5707963267948966" upper="1.7453292519943295" effort="21.62360755407147" velocity="6.872233929727672" />
+  </joint>
+  <link name="forearm">
+    <inertial>
+      <origin xyz="0.12440756792644914 0 0" rpy="0 0 0" />
+      <mass value="0.3242690530553321" />
+      <inertia ixx="9.783501879596884e-05" ixy="0" ixz="0" iyy="0.0013428514228170855" iyz="0" izz="0.0013187750180092268" />
+    </inertial>
+    <visual>
+      <origin xyz=".08 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.11600000000000001 0.025999999999999999 0.034000000000000002" />
+      </geometry>
+      <material name="arm">
+        <color rgba=".15 .7 .6 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".08 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.11600000000000001 0.025999999999999999 0.034000000000000002" />
+      </geometry>
+    </collision>
+    <visual>
+      <origin xyz=".16 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.03" length="0.04" />
+      </geometry>
+      <material name="arm">
+        <color rgba=".3 .3 .35 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".16 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.03" length="0.04" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="elbow_pitch" type="revolute">
+    <parent link="upper_arm" />
+    <child link="forearm" />
+    <origin xyz=".19 0 0" rpy="0 0 0" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.356194490192345" upper="2.356194490192345" effort="13.36" velocity="8.290313946973065" />
+  </joint>
+  <link name="gripper">
+    <inertial>
+      <origin xyz="0.02332625461048396 0 0" rpy="0 0 0" />
+      <mass value="0.1717824" />
+      <inertia ixx="4.8751280000000014e-05" ixy="0" ixz="0" iyy="4.529497912560635e-05" iyz="0" izz="7.717511032560636e-05" />
+    </inertial>
+    <visual>
+      <origin xyz=".020 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.070000000000000007 0.024" />
+      </geometry>
+      <material name="palm">
+        <color rgba=".8 .65 .2 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".020 0 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.070000000000000007 0.024" />
+      </geometry>
+    </collision>
+    <visual>
+      <origin xyz=".060 .025 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.0080000000000000002 0.017999999999999999" />
+      </geometry>
+      <material name="finger_left">
+        <color rgba=".85 .7 .25 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".060 .025 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.0080000000000000002 0.017999999999999999" />
+      </geometry>
+    </collision>
+    <visual>
+      <origin xyz=".060 -.025 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.0080000000000000002 0.017999999999999999" />
+      </geometry>
+      <material name="finger_right">
+        <color rgba=".85 .7 .25 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz=".060 -.025 0" rpy="0 0 0" />
+      <geometry>
+        <box size="0.040000000000000001 0.0080000000000000002 0.017999999999999999" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wrist_pitch" type="revolute">
+    <parent link="forearm" />
+    <child link="gripper" />
+    <origin xyz=".16 0 0" rpy="0 0 0" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.0943951023931953" upper="2.0943951023931953" effort="10.688" velocity="11.780972450961723" />
+  </joint>
+  <link name="tool0" />
+  <joint name="tool_fixed" type="fixed">
+    <parent link="gripper" />
+    <child link="tool0" />
+    <origin xyz=".08 0 0" rpy="0 0 0" />
+  </joint>
+  <ros2_control name="Arm4Mock" type="system">
+    <hardware>
+      <plugin>mock_components/GenericSystem</plugin>
+    </hardware>
+    <joint name="base_yaw">
+      <command_interface name="position" />
+      <state_interface name="position">
+        <param name="initial_value">-0.5235987755982988</param>
+      </state_interface>
+      <state_interface name="velocity" />
+    </joint>
+    <joint name="shoulder_pitch">
+      <command_interface name="position" />
+      <state_interface name="position">
+        <param name="initial_value">1.1344640137963142</param>
+      </state_interface>
+      <state_interface name="velocity" />
+    </joint>
+    <joint name="elbow_pitch">
+      <command_interface name="position" />
+      <state_interface name="position">
+        <param name="initial_value">-1.7453292519943295</param>
+      </state_interface>
+      <state_interface name="velocity" />
+    </joint>
+    <joint name="wrist_pitch">
+      <command_interface name="position" />
+      <state_interface name="position">
+        <param name="initial_value">0.6108652381980153</param>
+      </state_interface>
+      <state_interface name="velocity" />
+    </joint>
+  </ros2_control>
+</robot>

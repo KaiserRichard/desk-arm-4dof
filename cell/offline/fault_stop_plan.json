@@ -1,0 +1,6 @@
+{
+  "provenance": "[ASSUMED] Rule fixed before any post-change FIL or cell replay; scored frozen cases were not used for coefficient fitting.",
+  "rule": "During the safety supervisor's powered ARM_FPH_STOP interval only, use the accepted computed-torque drive model with no candidate compensation. Keep candidate drive compensation in normal motion and all accepted firmware gains, torque limits, stop reference generation, same-tick trip, brake timing, and latch/reset policy unchanged.",
+  "rationale": "Fault-stop reference derivatives are generated from measured state by the safety path, not by the nominal reference trajectory. Applying nominal reference-rate friction feedforward there can assist the disturbance instead of representing nominal drive losses. This is a mode-specific model validity boundary, not a coefficient adjustment.",
+  "development": "No coefficients are fit. Validate the frozen mode boundary against the inherited simulation fault suite, then freeze the source and replay frozen campaign cases."
+}

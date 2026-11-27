@@ -1,0 +1,26 @@
+{
+  "bandwidth_rad_s": [
+    32.349361277013664,
+    32.359210204920224,
+    32.342093661679478,
+    32.349052682879176
+  ],
+  "bandwidth_Hz": [
+    5.1485607531022728,
+    5.1501282586627575,
+    5.1474040761973461,
+    5.1485116388203593
+  ],
+  "stable": true,
+  "sample_time_s": 0.001,
+  "linearized_state_count": 12,
+  "home_rad": [
+    -0.52359877559829882,
+    1.1344640137963142,
+    -1.7453292519943295,
+    0.6108652381980153
+  ],
+  "plant_frequency_relative_error": 6.4549863114059467E-5,
+  "controller_closure_frequency_relative_error": 4.5656380904267886E-11,
+  "numeric_provenance": "All numeric results COMPUTED; sampling period FROM FILE"
+}

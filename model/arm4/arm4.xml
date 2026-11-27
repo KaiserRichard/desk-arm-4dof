@@ -1,0 +1,51 @@
+<mujoco model="ARM_A1_4DOF">
+  <!-- Simulation only. Regenerate: python -m arm4.model. All geometry/material/housing values ASSUMED. -->
+  <!-- Ideal direct joint torques; diagonal geared rotor approximation N=8,Jm=2.5e-5. No carried-rotor coupling. -->
+  <compiler angle="radian" fusestatic="false" inertiafromgeom="false" />
+  <option gravity="0 0 -9.80665" timestep="0.001" integrator="RK4">
+    <flag constraint="disable" />
+  </option>
+  <default>
+    <joint type="hinge" limited="true" damping="0" frictionloss="0" armature="0.0016" />
+    <geom contype="0" conaffinity="0" mass="0" />
+    <site size="0.006" rgba="1 0 0 1" />
+  </default>
+  <worldbody>
+    <light pos="0 -1 1.5" dir="0 1 -1" />
+    <geom name="base" type="cylinder" pos="0 0 .035" size=".065 .035" rgba=".25 .25 .28 1" />
+    <body name="yaw_turret" pos="0 0 0.1">
+      <joint name="base_yaw" axis="0 0 1" range="-3.141592653589793 3.141592653589793" />
+      <inertial pos="0 0 0" mass="0.45" diaginertia="0.00041156250000000004 0.00041156250000000004 0.000455625" />
+      <geom type="cylinder" size=".045 .035" rgba=".35 .35 .4 1" />
+      <body name="upper_arm" pos="0 0 0">
+        <joint name="shoulder_pitch" axis="0 -1 0" range="-1.5707963267948966 1.7453292519943295" />
+        <inertial pos="0.16090696216104336 0 0" mass="0.5044990530553322" diaginertia="0.00016135181046263551 0.0021946969218735067 0.0021544769517323147" />
+        <geom type="box" pos=".095 0 0" size=".073 .013 .017" rgba=".15 .55 .8 1" />
+        <geom type="cylinder" pos=".19 0 0" size=".030 .020" euler="1.5707963267948966 0 0" rgba=".3 .3 .35 1" />
+        <body name="forearm" pos=".19 0 0">
+          <joint name="elbow_pitch" axis="0 -1 0" range="-2.356194490192345 2.356194490192345" />
+          <inertial pos="0.12440756792644914 0 0" mass="0.3242690530553321" diaginertia="0.00009783501879596884 0.0013428514228170855 0.0013187750180092268" />
+          <geom type="box" pos=".08 0 0" size=".058 .013 .017" rgba=".15 .7 .6 1" />
+          <geom type="cylinder" pos=".16 0 0" size=".030 .020" euler="1.5707963267948966 0 0" rgba=".3 .3 .35 1" />
+          <body name="gripper" pos=".16 0 0">
+            <joint name="wrist_pitch" axis="0 -1 0" range="-2.0943951023931953 2.0943951023931953" />
+            <inertial pos="0.02332625461048396 0 0" mass="0.1717824" diaginertia="0.000048751280000000014 0.00004529497912560635 0.00007717511032560636" />
+            <geom name="palm" type="box" pos=".020 0 0" size=".020 .035 .012" rgba=".8 .65 .2 1" />
+            <geom name="finger_left" type="box" pos=".060 .025 0" size=".020 .004 .009" rgba=".85 .7 .25 1" />
+            <geom name="finger_right" type="box" pos=".060 -.025 0" size=".020 .004 .009" rgba=".85 .7 .25 1" />
+            <site name="tool" pos=".08 0 0" />
+            <body name="payload" pos=".08 0 0">
+              <inertial pos="0 0 0" mass="0" diaginertia="0 0 0" />
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="torque_base_yaw" joint="base_yaw" gear="1" ctrllimited="false" forcelimited="false" />
+    <motor name="torque_shoulder_pitch" joint="shoulder_pitch" gear="1" ctrllimited="false" forcelimited="false" />
+    <motor name="torque_elbow_pitch" joint="elbow_pitch" gear="1" ctrllimited="false" forcelimited="false" />
+    <motor name="torque_wrist_pitch" joint="wrist_pitch" gear="1" ctrllimited="false" forcelimited="false" />
+  </actuator>
+</mujoco>

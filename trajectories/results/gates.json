@@ -1,0 +1,19 @@
+{
+  "gates [COMPUTED]": {
+    "nominal_line_CT_rms": true,
+    "mismatch_line_CT_rms": true,
+    "nominal_cycle_no_saturation": true,
+    "all_trials_complete_without_fault_or_warning": true,
+    "reference_limits": true,
+    "safety_stop": true,
+    "inverse_dynamics": true,
+    "pytest": true
+  },
+  "pytest [COMPUTED]": {
+    "tests": 62,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "all_pass [COMPUTED]": true
+}

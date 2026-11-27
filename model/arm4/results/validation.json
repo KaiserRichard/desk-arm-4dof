@@ -1,0 +1,28 @@
+{
+  "status": "COMPUTED",
+  "mujoco_version": "3.3.7",
+  "seed": 11025,
+  "states": 1000,
+  "fk_site_max_m": 2.220446049250313e-16,
+  "ik_roundtrip_max_pose_error": 4.440892098500626e-16,
+  "jacobian_site_max_m_per_rad": 2.498001805406602e-16,
+  "wall_time_s": 1.1020156980011961,
+  "hash_algorithm": "sha256",
+  "inputs": {
+    "ref/arm2dof.xml": "ea51ff4d5bb16b8c9c10420738123217b4bf7d4c2f5515f559299df12f8856a4",
+    "ref/cad_model.py": "411185662e8736ef621727da8150cc53d58ef98b6c781c76134baa7e289a3312",
+    "ref/M3_arm_spec_v1.md": "9fab7248d9629e0e07fc9fbe5d653fb0b0f1a23292ac6b48cc3f37bdbdf86d11",
+    "ref/PROGRESS.md": "48f90f90fa1bde87f4fa6a05b8ddaa2e02cd7a1473e6866971d9a9ca916bcf39",
+    "ref/R17_arm_2026-11-25.md": "933092978261c3d96321357232372eaa372599d91506d396fdff76586984b9fd",
+    "ref/README.md": "fcb53da55a8308a9eafba3138a87eba39b8aa2d7ae5ed6b6ecbb2ca852542af4",
+    "arm4/arm4.xml": "1a977a50a967a75d267c7c6e11808a5f10d3734039858a507f678f47ce314f57",
+    "arm4/kin.py": "79a6357f3e21b9f3b9b9a04946521aaf270bbcb1017f6784b15308e08a523248",
+    "arm4/model.py": "93fe8a05a516bcdd444e84b4a8989ebf3baf342b4b4f52fc86655caa9a612efd",
+    "arm4/sizing.py": "d756d90e41a9a596b1f4eb7e069b33ed864c7551e6875934579db73050d8db4c",
+    "arm4/trade.py": "515a3451e4ef317c9fbd597d994aea1b031b1c721dc8a449c8fc4051b8c31047",
+    "arm4/validate.py": "68be1e072d4846d6ff359f0501738dc218a78a3a45ac7759d3c6a7d5e29e0f8a",
+    "tests/test_kin.py": "21d11b837a59b194d6365901ea8677d7d9b7851457bb04ee895736b3ac17ed61",
+    "tests/test_model.py": "9b06896d794e5fb0dec8e74e76b7cef55e8a5d53a29763ee734f74ed9dcd5ab8",
+    "tests/test_sizing.py": "b5ab1990898da9972dfeae486fd338f7711078a4f269872ce0b9978529bc3428"
+  }
+}
